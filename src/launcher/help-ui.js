@@ -1,30 +1,31 @@
-// help-ui.js — the launcher's Help tab: how to use everything the launcher and the game page offer. Plain page-side
+// help-ui.js — the launcher's Help tab: how to use everything the launcher and the game window offer. Plain page-side
 // content (no server routes); a topic list on the left, a search box that filters the topics.
 (() => {
   const root = document.getElementById("help"); if (!root) return;
-  const NAMES = { sched: "Schedules", tex: "Textures", ovr: "Overrides" };
+  const NAMES = { sched: "Schedules", tex: "Textures", ovr: "Overrides", cstats: "Career stats" };
   const go = tab => `<a href="#" data-go="${tab}">${NAMES[tab] ?? tab[0].toUpperCase() + tab.slice(1)} tab</a>`;
   const k = s => `<kbd>${s}</kbd>`;
   const T = [
     { id: "start", title: "Getting started", tags: "play start game port intro title menu", body: `
-      <p>The launcher runs the game in your browser. Everything you set up here (drivers, teams, sponsors, tracks, schedules, career rules) is applied to the game when it starts. The game's own files are never changed, so you can always get the plain game back.</p>
+      <p>The launcher starts the game in a window of its own. Everything you set up here (drivers, teams, sponsors, tracks, schedules, career rules) is applied to the game when it starts. The game's own files are never changed, so you can always get the plain game back.</p>
       <ol>
         <li>First time only: on the ${go("setup")}, under <b>Game files</b>, paste the path of your NASCAR Thunder 2004 disc image (<code>.iso</code> / <code>.xiso</code>) and press <b>Extract</b>. This takes <code>default.xbe</code> and the <code>Data</code> folder out of it (about 3.2 GB). Running it again only replaces missing or incomplete files. It also makes <code>default.exe</code> from the XBE.</li>
         <li>First time only: under <b>Game code</b> on the same tab, press <b>Build game code</b>. This recompiles the game's code for your computer (5–10 minutes). The compiler it needs comes with the download (in <code>tools/llvm</code>); the card says if it can't be found or started. Without it the game still runs, but the first races stutter while it warms up a cache, and after that the game code takes about twice the processor time.</li>
         <li>Pick a <b>preset</b> at the top right (or keep "Main"). See <a href="#" data-topic="presets">Presets</a>.</li>
         <li>Change whatever you like in the other tabs and save each card.</li>
-        <li>On the ${go("play")}, press <b>Start game</b>. The game opens in a new tab once it is running.</li>
+        <li>On the ${go("play")}, press <b>Start game</b>. The game opens in its own window (${k("F11")} or ${k("Alt")}+${k("Enter")}: full screen).</li>
       </ol>
       <p><b>Changes need a restart:</b> stop the game and start it again after saving anything in the launcher.</p>
       <h4>Play tab options</h4>
       <ul>
-        <li><b>Port</b>: the local web port the game page uses. Change it only if another program already uses it.</li>
+        <li><b>Port</b>: the local web port of the game's tool pages (controls, drivers, season history). Change it only if another program already uses it.</li>
+        <li><b>Controls &amp; graphics</b> (beside the game's status while it runs): wheel and pedals, keyboard keys, graphics and volume, in a window of its own. The same settings are in the game window itself: ${k("F10")}.</li>
         <li><b>Start at</b>: Intro (normal), Title screen (skips the intro movies) or Main menu (skips the intro and title).</li>
         <li><b>Unlock everything</b>: see <a href="#" data-topic="unlock">Unlock everything</a>.</li>
         <li><b>Online</b>: see <a href="#" data-topic="online">Online races</a>.</li>
         <li>The log box under the buttons shows what the game is doing. It's useful if something goes wrong.</li>
       </ul>` },
-    { id: "controls", title: "Controls and game page keys", tags: "keyboard keys controller gamepad pad wheel f2 f3 f4 f6 f9 mute", body: `
+    { id: "controls", title: "Controls and game window keys", tags: "keyboard keys controller gamepad pad wheel f3 f4 f6 f9 f11 full screen mute", body: `
       <h4>Keyboard (default)</h4>
       <table><tbody>
         <tr><td>${k("↑")} / ${k("W")}</td><td>Throttle; up in menus (left stick)</td></tr>
@@ -39,30 +40,35 @@
         <tr><td>${k("I")} ${k("J")} ${k("K")} ${k("L")}</td><td>D-pad</td></tr>
         <tr><td>Numpad ${k("4")} ${k("6")} ${k("8")} ${k("2")}</td><td>Look left / right / up / down</td></tr>
       </tbody></table>
-      <p>You can change every key in the game page's <b>Controls</b> panel; it's saved in that browser.</p>
-      <h4>Game page keys</h4>
+      <p>You can change every key on the <b>Controls &amp; graphics</b> page (Play tab, beside the game's status while it runs).</p>
+      <h4>Game window keys</h4>
       <table><tbody>
-        <tr><td>${k("F2")}</td><td>Show or hide the page's panels</td></tr>
+        <tr><td>${k("F11")} / ${k("Alt")}+${k("Enter")}</td><td>Full screen on and off</td></tr>
         <tr><td>${k("F3")}</td><td>Switch between widescreen and stretched 4:3</td></tr>
         <tr><td>${k("F4")}</td><td>Show or hide the live leaderboard during races</td></tr>
-        <tr><td>${k("F6")}</td><td>Leaderboard: running order → pit stops → race points → season standings (on a controller: R3, the right stick click; another button can be picked in the game page's Controls panel, and while the board is up that button is not passed to the game). The pit stops tab shows how many times each car has stopped and its last stop (lap, seconds in the stall, seconds on pit road, place going in → coming out); hover a row for every stop</td></tr>
+        <tr><td>${k("F6")}</td><td>Leaderboard: running order → pit stops → race points → season standings (on a controller: R3, the right stick click; another button can be picked on the Controls &amp; graphics page, and while the board is up that button is not passed to the game). The pit stops tab shows how many times each car has stopped and its last stop (lap, seconds in the stall, seconds on pit road, place going in → coming out)</td></tr>
         <tr><td>${k("M")}</td><td>Mute or unmute</td></tr>
-        <tr><td>${k("F9")}</td><td>Save a capture (only with <code>?capture=1</code> in the address)</td></tr>
+        <tr><td>${k("F9")}</td><td>Show or hide the status line (frame rate)</td></tr>
+        <tr><td>${k("F10")}</td><td>Settings menu in the game window: graphics, sound, display, keyboard keys, controllers and wheel set-up (arrow keys or a controller's d-pad, Enter / A, Esc / B). The game gets no input while it is open.</td></tr>
         <tr><td>${k("Enter")} / ${k("Esc")}</td><td>Skip a movie</td></tr>
       </tbody></table>
       <h4>Controllers</h4>
       <p>Every connected gamepad works as an Xbox controller. The first one shares player 1 with the keyboard; more pads become players 2–4. Xbox, PlayStation and most other pads map by button position: LB = White, RB = Black, Menu/Options = Start, View/Share = Back.</p>
       <h4>Steering wheels</h4>
-      <p>Open the game page's <b>Steering wheel</b> panel, pick your wheel, and move each control (steering, throttle, brake, buttons) when asked. You can set the full lock angle, the centre dead zone and the pedal curve. Each wheel's set-up is saved in that browser.</p>` },
+      <p>Open the <b>Controls &amp; graphics</b> page while the game runs, pick your wheel, and move each control (steering, throttle, brake, buttons) when asked; the page shows every axis and button live. You can set the full lock angle, the centre dead zone and the pedal curve. Set-ups made earlier in the browser version can be copied over on the same page (check the axes afterwards).</p>` },
     { id: "gfx", title: "Graphics, sound and display", tags: "graphics catch fence pop-in fade distance antialiasing render scale texture filtering anisotropic volume sharp", body: `
       <p><b>Catch fence distance</b> (launcher, Play tab, before starting the game): the game fades the catch fence and some other track details out ahead of you (at Talladega from about 900 ft, gone at 1400 ft), which shows as pop-in. 1.5× to 4× draws them that much farther away (a few more draw calls). 1× is the game's own.</p>
-      <p>The game page's <b>Graphics</b> panel (saved in that browser):</p>
+      <p>On the <b>Controls &amp; graphics</b> page (applied to the running game at once):</p>
       <ul>
         <li><b>Antialiasing</b>: smooths jagged edges (off, 2×, 4×, 8×, up to what your graphics card supports).</li>
         <li><b>Render scale</b>: draws the game at 1–4 times its original 640 × 480 for a sharper picture on big screens. Higher is slower.</li>
         <li><b>Texture filtering</b>: off (original look), trilinear, or anisotropic 2–16× for sharper road and walls at an angle.</li>
+        <li><b>Edge smoothing (FXAA)</b>: smooths edges antialiasing misses (fences, thin lines); cheap.</li>
+        <li><b>Sharpening</b>: brings back detail softened by filtering and scaling; 25–50% looks natural.</li>
+        <li><b>Bloom</b>: a soft glow around bright parts (sky, lights, white paint).</li>
+        <li><b>Colour</b>: the game's own, vivid (more saturation and contrast) or film (a filmic tone curve).</li>
       </ul>
-      <p><b>Volume</b> is on the game page too; ${k("M")} mutes. For sharper menus, portraits and fonts, see <a href="#" data-topic="textures">Upscaled pictures</a>.</p>` },
+      <p><b>Volume</b> is on the same page; ${k("M")} mutes. For sharper menus, portraits and fonts, see <a href="#" data-topic="textures">Upscaled pictures</a>.</p>` },
     { id: "unlock", title: "Unlock everything", tags: "unlock thunder plates cheat all cars tracks", body: `
       <p>Tick <b>Unlock everything</b> on the ${go("play")} and every Thunder Plate goes to all four profiles when the game starts. That covers every car and driver; the locked races and tracks (night, infield, fantasy, All-Star, Shootout); Create-A-Car templates and paints; every sponsor level; and the extras.</p>
       <p>This is set per preset. A profile saved while it's on keeps the unlocks after you turn it off, so make a separate preset if you want to keep a profile that earns them the normal way.</p>` },
@@ -89,8 +95,8 @@
         <li><b>Car number</b>: font, fill and outline colours, or your own number picture.</li>
         <li><b>Paint scheme</b>: a picture painted on the make's template (the game's layout or a 1252 modder template). It's kept as you chose it and rearranged if you change the layout or make. <b>More paint schemes</b> adds extra schemes to pick from in the game's paint menu.</li>
         <li><b>Pit sign and pit box</b>: the sign over the pit stall and the tool cart's colours.</li>
-        <li><b>Pit crew uniforms</b>: a uniform sheet so the crew doesn't wear another driver's suits.</li>
-        <li><b>Pit box crew and tool cart</b>: your own picture for the crew standing at the car's stall and its tool cart, in the game's 2 : 1 sheet layout (faces, suits, ears, gloves on the left; the cart, tyre and tools on the right). Download the template (768 × 384) to see where everything goes. Any 2 : 1 size up to 1536 × 768.</li>
+        <li><b>Pit crew uniforms</b>: a uniform sheet so the crew doesn't wear another driver's suits. This is the crew that services the car in a pit stop (the game only shows it for the car you drive).</li>
+        <li><b>Pit box crew and tool cart</b>: separate from the uniforms (neither replaces the other): your own picture for the crew standing at the car's stall and its tool cart, shown for every car along pit road, in the game's 2 : 1 sheet layout (faces, suits, ears, gloves on the left; the cart, tyre and tools on the right). Download the template (768 × 384) to see where everything goes. Any 2 : 1 size up to 1536 × 768.</li>
       </ul>
       <p>New drivers race in Race Now, and in seasons and careers <b>started after</b> you add them. Saved seasons keep their own field.</p>` },
     { id: "gamedrivers", title: "Roster: removing the game's drivers", tags: "remove untick driver field 43", body: `
@@ -118,7 +124,9 @@
         <li><b>Driver ratings change with age</b>: see <a href="#" data-topic="progression">Rating changes</a>.</li>
       </ul>
       <p>Changes apply from the next season end of any career, including careers saved before. Restart the game after saving.</p>
-      <p><b>Silly season report</b> (a button on the Play and Career tabs, and a link under the game on the game page): each off-season's moves, every team's prestige (last year and now) and every driver's ratings before and after, with filters and sorting. It works with the game stopped too, and keeps the last 40 off-seasons of the active preset. Prestige needs <b>Team prestige and contracts</b> on; rating changes need <b>Driver ratings change with age</b>.</p>` },
+      <p>The ${go("cstats")} has three pages (also linked from the game's tool page, http://localhost:&lt;port&gt;): Drivers, Season history and the silly season report. <b>Silly season report</b>: each off-season's moves, every team's prestige (last year and now) and every driver's ratings before and after, with filters and sorting. It works with the game stopped too, and keeps the last 40 off-seasons of the active preset. With <b>Use these settings</b> off, the game's own silly season is recorded too (its retirements, folded cars and drivers moving into new rides). Prestige needs <b>Team prestige and contracts</b> on; rating changes need <b>Driver ratings change with age</b>.</p>
+      <p><b>Season history</b>: each season of the career with its champion and season stats (different winners, most wins, poles and laps led, lead changes and cautions, your season), every race (winner, pole, most laps led, lead changes, cautions; click a race for the full results with laps, laps led, points, winnings and fastest laps) and the points standings. The game only keeps the season being played, so race results are kept (in the career save) from the end of each season played with this version; earlier seasons show their standings.</p>
+      <p><b>Drivers</b>: every driver's ratings, track skills, this season's stats and career totals, with contract and team prestige when those are on. Sort by any column, filter by series, and click a driver to see everything about him. While the game runs it is live; otherwise it shows your season or career as it was when last loaded or saved.</p>` },
     { id: "progression", title: "Career: rating changes", tags: "progression ratings age improve decline", body: `
       <p>With <b>Driver ratings change with age</b> on, young drivers improve each off-season until the age you set, and veterans decline from another age. "Ups and downs" adds randomness, and "Results count" lets a good or bad season push ratings. "Human players' drivers too" applies it to your own driver as well.</p>
       <p>The changes are kept with the career. Starting a new career begins from the drivers' original ratings.</p>` },
@@ -135,7 +143,7 @@
         <li><b>Level</b>: bigger sponsors pay more and are offered once your career earns them (levels 0–1 from the start).</li>
         <li>Up to 32 added sponsors.</li></ul>
       <h4>Sponsor paint schemes (for career teams)</h4>
-      <p>Paint schemes <b>without car numbers</b>. The game draws the number of whichever car carries the scheme, in the font and colours you pick. A paint fits only its own body, so add one picture per make. Drag the yellow boxes to set where the number goes. Optionally add pit crew uniforms.</p>
+      <p>Paint schemes <b>without car numbers</b>. The game draws the number of whichever car carries the scheme, in the font and colours you pick. A paint fits only its own body, so add one picture per make. Drag the yellow boxes to set where the number goes. Optionally add pit crew uniforms and a pit box sheet (the crew at the pit wall and the tool cart, 2 : 1 like the Roster tab's); a car wearing the scheme gets them.</p>
       <p>With "Sponsors change teams" on in the Career tab, these sponsors sign with teams in the off-season. Big sponsors go to prestigious teams.</p>` },
     { id: "tracks", title: "Tracks and track packs", tags: "track pack nr2003 gltf blender glb object library new layout physics", body: `
       <p>The ${go("tracks")}:</p>
@@ -150,6 +158,7 @@
       <p>Changes apply to seasons and careers started afterwards.</p>` },
     { id: "textures", title: "Upscaled pictures and overrides", tags: "upscale textures ai model esrgan portraits photos fonts export png override python pytorch", body: `
       <ul>
+        <li><b>3D textures</b> (cars, tracks, crews, sky): tick <b>Collect the game's 3D textures</b> on the Play tab and play a race at each track you want; every texture the game shows is saved once to <code>exports/game</code>. Turn it off again, then upscale <b>3D textures collected while playing</b> on the Textures tab (into <code>textures/game</code>), or paint over a collected PNG yourself and save it there under the same name, at any size. The game keeps its own small textures in its memory and the renderer draws yours, so bigger pictures cost the game nothing.</li>
         <li><b>Textures tab</b>: upscale the game's pictures (portraits, photos, menus, HUD and fonts). Without a model they're resized smoothly. With an AI model (.pth or .safetensors files, e.g. from openmodeldb.info, in the models folder) they come out sharper. Export the originals to PNG to edit them by hand.</li>
         <li><b>Overrides tab</b>: shows the replacement pictures in use. A PNG with the same name in the override folder replaces the original from the next game start.</li>
         <li><b>Setup tab</b>: installs the Python parts upscaling needs. AI upscaling also needs PyTorch: the CUDA build for an NVIDIA card, otherwise it runs slowly on the CPU.</li>
@@ -172,8 +181,9 @@
         <li><b>A change doesn't show in the game</b>: stop and start the game again. Roster and schedule changes only reach seasons and careers started after them.</li>
         <li><b>"Unable to save … to hard disk"</b>: check <code>fs.log</code> in the preset's save folder. The game folder must be writable (not inside a protected folder like Program Files).</li>
         <li><b>The game asks to enable autosave every time</b>: answer it once with the latest version; it then saves its system settings.</li>
-        <li><b>Slow or choppy</b>: lower the render scale and antialiasing in the game page's Graphics panel.</li>
-        <li><b>A controller doesn't respond</b>: press a button on it once with the game tab focused (browsers only show pads after a press).</li>
+        <li><b>Slow or choppy</b>: lower the render scale and antialiasing on the Controls &amp; graphics page.</li>
+        <li><b>A controller doesn't respond</b>: check that it shows on the Controls &amp; graphics page; unplug and plug it back in if not.</li>
+        <li><b>No game window</b>: the Play tab says so and the log box shows why (graphics driver, missing SDL2).</li>
         <li><b>The game stopped by itself</b>: the log box on the Play tab shows the last messages.</li>
         <li><b>Can't switch preset</b>: stop the game first.</li>
       </ul>` },

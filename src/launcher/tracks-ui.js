@@ -18,6 +18,11 @@
     <div id="tWarn" class="hint" style="color:#e8a33d"></div>
   </div>
   <div class="card" id="tEdit" style="display:none"></div>
+  <div class="card"><h2>Field spread</h2>
+    <p class="hint" style="margin-top:0">How far apart the computer-driven cars race at each track. <b>100%</b> is the game as it is. Lower packs the field together (0%: the drivers are about equal, so they run close); higher lets the strong drivers pull away and the field string out (up to 300%). The average pace of the field stays the same. It applies to practice, qualifying and races, and changes reach a race that is already running within a few seconds. Drafting, the start and wrecks still spread the field at 0%.</p>
+    <div class="row" style="margin:8px 0 10px"><label>Every other track <input type="range" id="fsDef" min="0" max="300" step="10" style="width:220px"> <b id="fsDefV"></b></label> <button class="btn" id="fsReset">All back to 100%</button> <span id="fsState" class="hint"></span></div>
+    <div id="fsList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:6px 22px"></div>
+  </div>
   <div class="card"><h2>NR2003 track to glTF</h2>
     <p class="hint" style="margin-top:0">Converts a NASCAR Racing 2003 track folder from your computer (the folder with its <code>.dat</code>, <code>.ptf</code> and <code>track.ini</code>) into three glTF files to open in Blender (File › Import › glTF 2.0), change as you like, and add to a track pack: <b>scenery</b> (what is drawn: the track's surfaces, walls and objects, plus painted pit stall boxes), <b>physics</b> (what the cars drive on) and <b>racing lines</b> (the AI's line, pit lane, stalls and starting grid). Objects the track borrows from NR2003's shared folders are left out unless you give those folders too (or export them below as objects to place yourself).</p>
     <div class="row"><label>Track folder <input id="tiFolder" placeholder="C:\\Papyrus\\NASCAR Racing 2003 Season\\tracks\\milwaukee" style="width:420px"></label></div>
@@ -166,6 +171,20 @@
   const objDone = r => { $("#oState").textContent = `${r.count} objects saved in ${r.dir}`; };
   $("#oGame").onclick = async () => { $("#oState").textContent = "exporting…"; try { objDone(await post("/api/tracks/objects", { source: "game", slot: +$("#oSlot").value, repeatedOnly: $("#oRep").checked })); } catch (e) { $("#oState").textContent = e.message; } };
   $("#oNrGo").onclick = async () => { $("#oState").textContent = "exporting…"; try { objDone(await post("/api/tracks/objects", { source: "nr2003", folders: [$("#oNr").value] })); } catch (e) { $("#oState").textContent = e.message; } };
+  // ---- field spread (field-spread.mjs): one slider per track (a track's TRIDs move together), saved as it is moved
+  let FS = null, fsTimer = null;
+  const fsSave = () => { clearTimeout(fsTimer); $("#fsState").textContent = "saving…"; fsTimer = setTimeout(() => post("/api/tracks/spread", { default: FS.default, tracks: FS.tracks }).then(() => { $("#fsState").textContent = "saved"; }).catch(e => { $("#fsState").textContent = e.message; }), 400); };
+  const fsPct = t => FS.tracks[String(t.trids[0])] ?? FS.default;
+  function fsDraw() {
+    $("#fsDef").value = FS.default; $("#fsDefV").textContent = FS.default + "%";
+    $("#fsList").innerHTML = FS.list.map((t, i) => { const v = fsPct(t), own = String(t.trids[0]) in FS.tracks;
+      return `<label style="display:grid;grid-template-columns:1fr 150px 48px;align-items:center;gap:8px" title="${esc(t.type)}"><span>${esc(t.name)} <small style="color:var(--dim)">${esc(t.type)}</small></span><input type="range" min="0" max="300" step="10" value="${v}" data-i="${i}"><b style="text-align:right;${own ? "" : "color:var(--dim);font-weight:400"}">${v}%</b></label>`; }).join("");
+    for (const el of $("#fsList").querySelectorAll("input")) el.oninput = () => { const t = FS.list[+el.dataset.i]; for (const id of t.trids) FS.tracks[String(id)] = +el.value; el.nextElementSibling.textContent = el.value + "%"; el.nextElementSibling.style.cssText = "text-align:right"; fsSave(); };
+  }
+  $("#fsDef").oninput = () => { FS.default = +$("#fsDef").value; $("#fsDefV").textContent = FS.default + "%"; fsDraw(); fsSave(); };
+  $("#fsReset").onclick = () => { FS.default = 100; FS.tracks = {}; fsDraw(); fsSave(); };
+  const fsLoad = () => api("/api/tracks/spread").then(j => { FS = j; fsDraw(); }).catch(e => { $("#fsList").textContent = e.message; });
+  document.querySelector('nav [data-tab="tracks"]')?.addEventListener("click", () => fsLoad());
   document.querySelector('nav [data-tab="tracks"]')?.addEventListener("click", () => load().catch(e => $("#tList").textContent = e.message));
   $("#tList").textContent = "loading…";        // (first visit: the track list is read from TK_REND.DAT once, ~15 s)
 })();

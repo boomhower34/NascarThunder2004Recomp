@@ -10,5 +10,7 @@ parentPort.on("message", msg => {
   if (msg.reset) { packer.reset(); return; }
   const out = packer.pack(msg);
   const ab = out.byteOffset === 0 && out.byteLength === out.buffer.byteLength ? out.buffer : out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
-  out_.postMessage({ ab, epoch: msg.epoch }, [ab]);
+  // (the frame's own buffers go back too: the capture reuses them for the next frames)
+  const chunks = msg.chunks.filter(b => b instanceof ArrayBuffer && b !== ab), words = msg.words instanceof ArrayBuffer && msg.words !== ab ? msg.words : null;
+  out_.postMessage({ ab, epoch: msg.epoch, back: { words, chunks } }, [ab, ...chunks, ...(words ? [words] : [])]);
 });

@@ -4,7 +4,7 @@
 //
 // usage: node launcher.mjs [--port 8800] [--data <Data folder>] [--no-open]
 //   Opens http://localhost:8800 in the default browser. From there:
-//     Play      start / stop the game server (main.mjs) and open the game page; its console output is shown
+//     Play      start / stop the game (main.mjs, in its own window); its console output is shown
 //     Roster    add drivers: name, ratings, car number (or their own number picture), team, portrait, paint, pit sign
 //               and pit box colours (roster-server.mjs, roster-ui.js)
 //     Schedules season and career schedules (schedules-server.mjs, schedules-ui.js)
@@ -32,7 +32,8 @@ import { createTracks } from "./src/launcher/tracks-server.mjs";
 import { createSchedules } from "./src/launcher/schedules-server.mjs";
 import { createCareer } from "./src/launcher/career-server.mjs";
 import { createSponsors } from "./src/launcher/sponsors-server.mjs";
-import { findClang } from "./src/cpu/recomp.mjs";
+import { findClang, findNativeTools, nativeName } from "./src/cpu/recomp.mjs";
+import { openAppWindow, localUrl } from "./src/launcher/app-window.mjs";
 import { createHash } from "node:crypto";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -66,7 +67,7 @@ const srv = () => { const id = active(); if (!servers.has(id)) { const user = pr
 
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
-  game: { port: 8854, boot: "flow", net: "off", netName: "", netAddress: "", netPort: 27104, netRelay: "", unlockAll: false, fadeScale: 1 },
+  game: { port: 8854, boot: "flow", net: "off", netName: "", netAddress: "", netPort: 27104, netRelay: "", unlockAll: false, fadeScale: 1, collect: false, window: false },
   upscale: { bundles: ["uis_drpo", "uis_drps"], model: "", pre: "", scale: 2, soften: 0, overwrite: false, tile: 512, fp16: false, device: "" },
   export: { bundles: ["uis_drpo"] },
   preset: { active: "default", defaultName: "Main" },
@@ -126,8 +127,14 @@ function recompStatus() {
     }
     recompCache = { key, exe: !!mt(exe), state };
   }
-  const c = findClang();
-  return { exe: recompCache.exe, state: recompCache.state, compiler: c.ok ? { ok: true, clang: c.clang, version: c.version } : { ok: false, why: c.why } };
+  const c = findClang(), nt = findNativeTools();
+  // the native build (recomp.mjs --native): the same code compiled for this processor, ~15% less game time
+  const np = join(here, nativeName()), nj = join(here, "recomp-native.json"); let native = "missing";
+  if (process.arch !== "x64") native = "unsupported";
+  else if (existsSync(np) && existsSync(nj)) { const head = readFileSync(nj, { encoding: "latin1" }).slice(0, 300), im = /"image":"([0-9a-f]+)"/.exec(head)?.[1];
+    native = existsSync(join(here, "default.exe")) && im === createHash("sha256").update(readFileSync(join(here, "default.exe"))).digest("hex").slice(0, 16) ? "ready" : "other"; }
+  return { exe: recompCache.exe, state: recompCache.state, compiler: c.ok ? { ok: true, clang: c.clang, version: c.version } : { ok: false, why: c.why },
+    native, nativeTools: nt.ok ? { ok: true, clang: nt.clang, version: nt.version } : { ok: false, why: nt.why } };
 }
 
 let game = null;
@@ -136,10 +143,11 @@ function startGame() {
   const log = newLog(), port = settings.game.port | 0, boot = settings.game.boot;
   const s = settings.game, netArgs = s.net === "host" ? ["--net-host"] : s.net === "join" && s.netAddress ? ["--net-join", s.netAddress] : [];
   if (netArgs.length) netArgs.push("--net-port", String(s.netPort | 0 || 27104), ...(s.netName ? ["--net-name", s.netName] : []), ...(s.netRelay ? ["--net-relay", s.netRelay] : []));
-  const p = spawn(process.execPath, [join(here, "src/main.mjs"), DATA, "--port", String(port), "--boot", boot, ...netArgs], { cwd: here, windowsHide: true,
-    env: { ...process.env, ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
+  const p = spawn(process.execPath, [join(here, "src/main.mjs"), DATA, "--port", String(port), "--boot", boot, ...netArgs], { cwd: here, windowsHide: false,   // (not hidden: the game's window would be too)
+   
+    env: { ...process.env, ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
   game = { running: true, port, log, proc: p, ready: false, code: null };
-  const g = game, onData = d => { const s = d.toString(); g.log.push(s); if (/Open http:\/\/localhost/.test(s)) g.ready = true; };
+  const g = game, onData = d => { const s = d.toString(); g.log.push(s); if (/game window: OpenGL/.test(s)) g.ready = true; if (/game window: could not open/.test(s)) g.failed = true; };
   p.stdout.on("data", onData); p.stderr.on("data", onData);
   p.on("error", e => { g.log.push(`could not start: ${e.message}`); g.running = false; });
   p.on("close", code => { g.running = false; g.ready = false; g.code = code; g.log.push(`game server stopped (exit code ${code})`); });
@@ -160,16 +168,19 @@ const SKIP = new Set(["uis_all", "uis_vide", "uis_fmvs"]);
 function bundles() {
   let files = []; try { files = readdirSync(DATA).filter(f => /^UIS_[A-Z0-9]+\.DAT$/i.test(f)); } catch {}
   return files.map(f => f.slice(0, -4).toLowerCase()).filter(b => !SKIP.has(b) && !b.startsWith("uis_cvd")).sort()
-    .map(b => ({ name: b, label: BUNDLE_INFO[b] ?? b.slice(4).toUpperCase(), overrides: countPngs(join(TEXTURES, b)), exported: countPngs(join(EXPORTS, b)) }));
+    .map(b => ({ name: b, label: BUNDLE_INFO[b] ?? b.slice(4).toUpperCase(), overrides: countPngs(join(TEXTURES, b)), exported: countPngs(join(EXPORTS, b)) }))
+    // the game's 3D textures (cars, tracks, crews, sky...): collected while playing (Play tab), replaced by the renderer
+    .concat([{ name: "game", label: "3D textures collected while playing (cars, tracks, crews, sky)", overrides: countPngs(join(TEXTURES, "game")), exported: countPngs(join(EXPORTS, "game")) }]);
 }
 function countPngs(d) { try { return readdirSync(d).filter(f => f.toLowerCase().endsWith(".png")).length; } catch { return 0; } }
 function models() { try { return readdirSync(MODELS).filter(f => /\.(pth|safetensors|ckpt|pt)$/i.test(f)).sort(); } catch { return []; } }
 
 // ---------------------------------------------------------------- tool command lines (options checked)
-const BUNDLE_RE = /^uis_[a-z0-9]+$/;
+const BUNDLE_RE = /^uis_[a-z0-9]+$/, isSet = x => x === "game" || BUNDLE_RE.test(x);
 function upscaleArgs(o) {
-  const b = (o.bundles ?? []).filter(x => x === "ui" || BUNDLE_RE.test(x)); if (!b.length) throw new Error("choose at least one picture set");
-  const m = models(), a = [join(here, "python/upscale_textures.py"), "--data", DATA, "--out", TEXTURES, "--bundles", ...b];
+  const b = (o.bundles ?? []).filter(x => x === "ui" || isSet(x)); if (!b.length) throw new Error("choose at least one picture set");
+  const ui = b.filter(x => x !== "game"), m = models(), a = [join(here, "python/upscale_textures.py"), "--data", DATA, "--out", TEXTURES, "--bundles", ...(ui.length ? ui : ["none"])];
+  if (b.includes("game")) { if (!countPngs(join(EXPORTS, "game"))) throw new Error("no 3D textures collected yet: tick \"Collect the game's 3D textures\" on the Play tab, play a race at each track you want, then upscale"); a.push("--dumped", join(EXPORTS, "game")); }
   if (o.model) { if (!m.includes(o.model)) throw new Error(`model ${o.model} is not in the models folder`); a.push("--model", o.model); }
   if (o.pre) { if (!m.includes(o.pre)) throw new Error(`model ${o.pre} is not in the models folder`); a.push("--pre", o.pre); }
   const scale = Number(o.scale); if (!(scale >= 1 && scale <= 8)) throw new Error("scale must be 1-8"); a.push("--scale", String(scale));
@@ -194,7 +205,7 @@ const server = http.createServer(async (req, res) => {
       preset: (() => { const m = presetMeta(active()); return { active: active(), name: m?.name, unlockAll: !!m?.unlockAll }; })(),
       settings, python: python && { version: python.version, cmd: python.cmd.join(" "), packages: python.packages },
       bundles: bundles(), models: models(), recomp: recompStatus(), dataFound: existsSync(DATA), xbeFound: existsSync(join(dirname(DATA), "default.xbe")), dataDir: DATA, textures: TEXTURES, exports: EXPORTS, modelsDir: MODELS,
-      game: game && { running: game.running, ready: game.ready, port: game.port, code: game.code },
+      game: game && { running: game.running, ready: game.ready, failed: !!game.failed, port: game.port, code: game.code },
       job: job && { id: job.id, kind: job.kind, running: job.running, code: job.code, done: job.done, step: job.step, total: job.total, started: job.started },
     });
     if (req.method === "GET" && p === "/api/log") {
@@ -226,10 +237,15 @@ const server = http.createServer(async (req, res) => {
         rmSync(join(PRESETS, id), { recursive: true, force: true }); return json(res, 200, { ok: true }); }
       throw new Error("unknown preset action");
     }
+    // a page of ours (the game's tool pages, the career pages) in a window of its own (app-window.mjs)
+    if (req.method === "POST" && p === "/api/open") { const b = await body(req), u = localUrl(b.url); if (!u) throw new Error("not a local page");
+      return json(res, 200, { ok: true, window: openAppWindow(u, { width: b.width ?? 1100, height: b.height ?? 850 }) }); }
     if (req.method === "POST" && p === "/api/game/start") { const b = await body(req);
       if (b.port) { const n = Number(b.port); if (!(n >= 1024 && n < 65536)) throw new Error("port must be 1024-65535"); settings.game.port = n; }
       if (["flow", "menu", "title"].includes(b.boot)) settings.game.boot = b.boot;
-      if ([1, 1.5, 2, 3, 4].includes(+b.fadeScale)) settings.game.fadeScale = +b.fadeScale;   // (track detail fade distances: gamecode withFadeScale)
+      if ([1, 1.5, 2, 3, 4].includes(+b.fadeScale)) settings.game.fadeScale = +b.fadeScale;
+      if (typeof b.collect === "boolean") settings.game.collect = b.collect;
+      // (tex-replace.mjs: every 3D texture the game uploads, once, to exports/game)   // (track detail fade distances: gamecode withFadeScale)
       if (typeof b.unlockAll === "boolean") writeMeta(active(), { ...presetMeta(active()), unlockAll: b.unlockAll });   // (each preset its own)
       if (["off", "host", "join"].includes(b.net)) settings.game.net = b.net;
       if (typeof b.netName === "string") settings.game.netName = b.netName.trim().slice(0, 24);
@@ -259,7 +275,7 @@ const server = http.createServer(async (req, res) => {
       const j = runJob("upscale", python.cmd[0], [...python.cmd.slice(1), ...upscaleArgs(settings.upscale)], 0); return json(res, 200, { id: j.id }); }
     if (req.method === "POST" && p === "/api/export") {
       if (!python) throw new Error("Python was not found"); const b = await body(req);
-      const list = (b.bundles ?? []).filter(x => BUNDLE_RE.test(x)); if (!list.length) throw new Error("choose at least one picture set");
+      const list = (b.bundles ?? []).filter(x => BUNDLE_RE.test(x)); if (!list.length) throw new Error((b.bundles ?? []).includes("game") ? "the 3D textures are exported by playing with \"Collect the game's 3D textures\" on (they go to exports/game)" : "choose at least one picture set");
       settings.export = { bundles: list }; saveSettings(); mkdirSync(EXPORTS, { recursive: true });
       // one Python run for all of them: a tiny driver around read_textures.main
       const code = `import sys; sys.path.insert(0, ${JSON.stringify(join(here, "python"))}); import read_textures as r
@@ -275,10 +291,11 @@ for k, b in enumerate(bl):
       j.proc.on("close", () => findPython()); return json(res, 200, { id: j.id }); }
     if (req.method === "POST" && p === "/api/recomp") {   // build recomp.wasm for this default.exe (recomp.mjs, clang)
       if (game?.running) throw new Error("stop the game first"); const b = await body(req);
-      if (b.check) { recompCache = null; findClang({ fresh: true }); return json(res, 200, recompStatus()); }
+      if (b.check) { recompCache = null; findClang({ fresh: true }); findNativeTools({ fresh: true }); return json(res, 200, recompStatus()); }
       const r = recompStatus(); if (!r.exe) throw new Error("default.exe is missing: set up the game files first (Setup -> Game files)");
-      if (!r.compiler.ok) throw new Error(r.compiler.why);
-      const j = runJob("recomp", process.execPath, [join(here, "src/cpu/recomp.mjs"), "--calls", "369", "--executed", "--all"], 0);
+      if (b.native) { if (!r.nativeTools.ok) throw new Error(r.nativeTools.why); }
+      else if (!r.compiler.ok) throw new Error(r.compiler.why);
+      const j = runJob("recomp", process.execPath, [join(here, "src/cpu/recomp.mjs"), "--calls", "369", "--executed", "--all", ...(b.native ? ["--native"] : [])], 0);
       j.proc.on("close", () => { recompCache = null; }); return json(res, 200, { id: j.id }); }
     if (req.method === "POST" && p === "/api/iso") {   // the game's files from the user's disc image (xiso.mjs)
       if (game?.running) throw new Error("stop the game first"); const b = await body(req);
@@ -289,7 +306,7 @@ for k, b in enumerate(bl):
       return json(res, 200, { id: j.id }); }
     if (req.method === "POST" && p === "/api/cancel") { if (job?.running) job.proc.kill(); return json(res, 200, { ok: true }); }
     if (req.method === "POST" && p === "/api/clear") { const b = await body(req);
-      if (!BUNDLE_RE.test(b.bundle ?? "")) throw new Error("bad picture set name");
+      if (!isSet(b.bundle ?? "")) throw new Error("bad picture set name");
       const d = join(TEXTURES, b.bundle); let n = 0;
       if (existsSync(d)) for (const f of readdirSync(d)) if (f.toLowerCase().endsWith(".png")) { rmSync(join(d, f)); n++; }
       return json(res, 200, { removed: n }); }
@@ -303,6 +320,21 @@ for k, b in enumerate(bl):
     // the silly season report page (the same page as the game's /silly-season), from the active preset's save folder,
     // so it opens without the game running (<save>/silly-season.json, written after each career off-season)
     if (req.method === "GET" && p === "/silly-season") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/render/silly-season.html"))); }
+    // the Drivers page: live from the running game, else the snapshot the game wrote when a season / career was last
+    // loaded or saved (<save>/drivers.json)
+    if (req.method === "GET" && p === "/drivers") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/render/drivers.html"))); }
+    if (req.method === "GET" && p === "/drivers.json") {
+      if (game?.running && game.ready) try { const r = await fetch(`http://127.0.0.1:${game.port}/drivers.json`, { signal: AbortSignal.timeout(3000) }); const j = await r.json(); if (j?.mode && j.mode !== "Quick race") return json(res, 200, j); } catch {}
+      const dir = active() === "default" ? join(dirname(DATA), "save") : join(presetDir(active()), "save");
+      let a = null; try { a = { ...JSON.parse(readFileSync(join(dir, "drivers.json"), "utf8")), source: "saved" }; } catch {}
+      return json(res, 200, a); }
+    // the career's season history (career-history.mjs): live from a running career, else <save>/history.json
+    if (req.method === "GET" && p === "/history") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/render/history.html"))); }
+    if (req.method === "GET" && p === "/history.json") {
+      if (game?.running && game.ready) try { const r = await fetch(`http://127.0.0.1:${game.port}/history.json`, { signal: AbortSignal.timeout(3000) }); const j = await r.json(); if (j?.mode === "Career") return json(res, 200, j); } catch {}
+      const dir = active() === "default" ? join(dirname(DATA), "save") : join(presetDir(active()), "save");
+      let a = null; try { a = { ...JSON.parse(readFileSync(join(dir, "history.json"), "utf8")), source: "saved" }; } catch {}
+      return json(res, 200, a); }
     if (req.method === "GET" && p === "/silly-season.json") { const dir = active() === "default" ? join(dirname(DATA), "save") : join(presetDir(active()), "save");
       let a = []; try { a = JSON.parse(readFileSync(join(dir, "silly-season.json"), "utf8")); } catch {}
       return json(res, 200, Array.isArray(a) ? a : []); }
@@ -332,7 +364,7 @@ nav{display:flex;gap:4px;padding:0 24px;border-bottom:1px solid var(--line)}
 nav button{background:none;border:0;color:var(--dim);padding:12px 14px;font:inherit;cursor:pointer;border-bottom:2px solid transparent}
 nav button.on{color:var(--text);border-bottom-color:var(--accent)}
 main{max-width:1100px;margin:0 auto;padding:20px 24px 40px}
-section{display:none}section.on{display:block}
+section{display:none}section.on{display:block}button.btn.on{border-color:var(--accent);color:var(--accent)}.seg{display:inline-flex;gap:6px}#cstats.on{position:relative;left:50%;transform:translateX(-50%);width:min(1440px,calc(100vw - 32px))}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
 .card h2{margin:0 0 12px;font-size:15px}.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 label{color:var(--dim);font-size:13px}input,select{background:#0b0e13;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
@@ -351,16 +383,17 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
 @media (max-width:600px){header,nav,main{padding-left:16px;padding-right:16px}}
 </style></head><body>
 <header><div><h1>NASCAR <b>Thunder</b> 2004</h1><div class="sub">Launcher</div></div><div class="pbar"><label>Preset <select id="psel"></select></label><a href="#" id="pmanage">manage</a></div></header>
-<nav><button data-tab="play" class="on">Play</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
+<nav><button data-tab="play" class="on">Play</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
 <main>
 <section id="play" class="on">
   <div class="card"><h2>Game</h2>
     <div class="row"><button class="btn primary big" id="start">Start game</button><button class="btn" id="stop" disabled>Stop</button>
-      <span id="gstate" class="pill">stopped</span><a id="gopen" href="#" target="_blank" style="display:none">Open the game page</a><a class="btn" href="/silly-season" target="_blank">Silly season report</a></div>
+      <span id="gstate" class="pill">stopped</span><a id="gctl" href="#" target="_blank" style="display:none">Controls &amp; graphics</a></div>
     <div class="row" style="margin-top:12px"><label>Port <input type="number" id="gport" min="1024" max="65535"></label>
       <label>Start at <select id="gboot"><option value="flow">Intro (normal)</option><option value="title">Title screen (skips the intro movies)</option><option value="menu">Main menu (skips the intro and title)</option></select></label>
       <label title="How far away the catch fence and other fading track details are drawn (the game fades them out ahead of you)">Catch fence distance <select id="gfade"><option value="1">1x (the game's)</option><option value="1.5">1.5x</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
-      <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="gunlock"> Unlock everything</label></div>
+      <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="gunlock"> Unlock everything</label>
+      <label style="flex-direction:row;align-items:center;gap:8px" title="Saves every car, track, crew and sky texture the game shows (once) to exports/game, so the Textures tab can upscale them. Play a race at each track you want, then turn it off."><input type="checkbox" id="gcollect"> Collect the game's 3D textures (for upscaling)</label>
     <p class="hint" id="gunlockhint" style="display:none;margin:6px 0 0">Every Thunder Plate goes to all four profiles when the game starts: all cars and drivers, the locked races and tracks (night, infield, fantasy, All-Star, Shootout), Create-A-Car templates and paints, every sponsor level and the extras. A profile saved while this is on keeps them after you turn it off.</p>
     <div class="row" style="margin-top:12px"><label>Online <select id="gnet"><option value="off">Off (single player)</option><option value="host">Host a race</option><option value="join">Join a race</option></select></label>
       <label>Your name <input id="gnetname" maxlength="24" placeholder="Player"></label>
@@ -369,7 +402,7 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
       <label>Online port <input type="number" id="gnetport" min="1024" max="65535"></label></div>
     <div id="gnetraces" class="hint"></div>
     <div id="gnetinfo" class="hint"></div>
-    <p class="hint">The game opens in a new tab once it has started. Captures (F9 with <code>?capture=1</code>) can be viewed at <a id="greplay" href="#" target="_blank">/replay</a> while the game runs.</p>
+    <p class="hint">The game opens in its own window once it has started. Captures (F9 with <code>?capture=1</code>) can be viewed at <a id="greplay" href="#" target="_blank">/replay</a> while the game runs.</p>
     <p class="hint" id="gnodata" style="display:none;color:var(--bad)">The game's files are not set up yet: see <a href="#" id="gtosetup">Setup → Game files</a>.</p>
     <pre class="log" id="glog"></pre></div>
 </section>
@@ -377,6 +410,12 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
 <section id="tracks"></section>
 <section id="sched"></section>
 <section id="career"></section>
+<section id="cstats">
+  <div class="card"><div class="row"><span class="seg" id="csPick"><button class="btn on" data-page="drivers">Drivers</button><button class="btn" data-page="history">Season history</button><button class="btn" data-page="silly-season">Silly season report</button></span>
+    <button class="btn" id="csReload">Refresh</button><a id="csOpen" href="/drivers" target="_blank">Open in its own window</a></div>
+    <p class="hint" id="csHint"></p>
+    <iframe id="csFrame" title="Career stats" style="width:100%;height:calc(100vh - 260px);min-height:480px;border:0;background:var(--panel);display:block"></iframe></div>
+</section>
 <section id="rookies"></section>
 <section id="sponsors"></section>
 <section id="tex">
@@ -427,7 +466,8 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
     <div class="bar"><i id="isobar"></i></div><pre class="log" id="isolog" style="height:140px"></pre></div>
   <div class="card"><h2>Game code</h2><div id="rcinfo"></div>
     <p class="hint">The game's own code, recompiled for your computer from <code>default.exe</code> (<code>recomp.wasm</code>). Without it the game still runs, but the first races stutter (pauses of up to a second while it warms up a cache) and after that the game code takes about twice the processor time. The download includes the compiler this needs (clang, in <code>tools/llvm</code>). If it is missing or blocked, install LLVM yourself (on Windows the <code>LLVM-…-win64.exe</code> installer from <a href="https://github.com/llvm/llvm-project/releases" target="_blank">the LLVM releases</a>), then press "Check again". It takes about 5–10 minutes and uses every processor core.</p>
-    <div class="row" style="margin-top:10px"><button class="btn primary" id="rcrun">Build game code</button><button class="btn" id="rccheck">Check again</button><span id="rcstate" class="pill">idle</span></div>
+    <div class="row" style="margin-top:10px"><button class="btn primary" id="rcrun">Build game code</button><button class="btn" id="rcnative">Build the native version</button><button class="btn" id="rccheck">Check again</button><span id="rcstate" class="pill">idle</span></div>
+    <p class="hint" id="rcnativeinfo"></p>
     <div class="bar"><i id="rcbar"></i></div><pre class="log" id="rclog" style="height:140px"></pre></div>
   <div class="card"><h2>Python</h2><div id="pyinfo"></div>
     <div class="row" style="margin-top:12px"><button class="btn" id="inst">Install basics (numpy, pillow)</button><button class="btn" id="instai">Install AI loader (spandrel)</button><button class="btn" id="recheck">Check again</button></div>
@@ -439,7 +479,18 @@ const $ = id => document.getElementById(id);
 let st = null, glogNext = 0, ulogNext = 0, ujob = 0;
 const api = async (path, data) => { const r = await fetch(path, data === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) }); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; };
 const say = e => alert(e.message || e);
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => { document.querySelectorAll("nav button, section").forEach(x => x.classList.remove("on")); b.classList.add("on"); $(b.dataset.tab).classList.add("on"); });
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { document.querySelectorAll("nav button, section").forEach(x => x.classList.remove("on")); b.classList.add("on"); $(b.dataset.tab).classList.add("on"); if (b.dataset.tab === "cstats") csShow(); });
+// Career stats tab: the Drivers page and the silly season report (the same pages as the game page's), embedded
+let csPage = "drivers"; try { csPage = localStorage.getItem("csPage") || "drivers"; } catch {}
+const CS_HINT = { drivers: "Every driver's ratings, track skills, this season's stats and career totals. Live while the game runs a season or career; otherwise as your season or career was when last loaded or saved.",
+  history: "Each season of the career: champion and season stats, every race (winner, pole, laps led, lead changes, cautions, full results) and the points standings. Race results are kept from the end of each season played with this version.",
+  "silly-season": "Each off-season's moves, team prestige (last year → now) and driver rating changes, for the active preset's careers." };
+function csShow() {
+  document.querySelectorAll("#csPick button").forEach(b => b.classList.toggle("on", b.dataset.page === csPage));
+  $("csOpen").href = "/" + csPage; $("csHint").textContent = CS_HINT[csPage]; $("csFrame").src = "/" + csPage + "?embed&t=" + Date.now();
+}
+document.querySelectorAll("#csPick button").forEach(b => b.onclick = () => { csPage = b.dataset.page; try { localStorage.setItem("csPage", csPage); } catch {} csShow(); });
+$("csReload").onclick = csShow;
 const SETS = { port: ["uis_drpo", "uis_drps"], photo: ["uis_drpo", "uis_drps", "uis_cars", "uis_pltl", "uis_plts", "uis_trpc", "uis_crew", "uis_back"],
   flat: ["uis_comn", "uis_fe", "uis_ig", "uis_icon", "uis_text", "uis_font", "uis_logo", "uis_trlg", "uis_spon", "uis_smnm", "uis_drnm", "uis_gene", "uis_race", "uis_shop", "uis_smap", "uis_trop", "uis_awar", "uis_cont", "uis_over", "uis_spdl"] };
 function ticked() { return [...document.querySelectorAll("#ubundles input:checked")].map(i => i.value); }
@@ -474,7 +525,7 @@ async function load() {
   fillSelect($("umodel"), st.models, u.model, "none: smooth resize"); fillSelect($("upre"), st.models, u.pre, "none");
   $("uscale").value = String(u.scale); $("usoften").value = u.soften; $("usoftenv").textContent = Number(u.soften).toFixed(1); $("uover").checked = !!u.overwrite;
   $("utile").value = u.tile; $("udevice").value = u.device || ""; $("ufp16").checked = !!u.fp16;
-  $("gport").value = st.settings.game.port; $("gboot").value = st.settings.game.boot; $("gfade").value = String(st.settings.game.fadeScale ?? 1); $("gunlock").checked = !!st.preset.unlockAll; $("gunlockhint").style.display = $("gunlock").checked ? "" : "none";
+  $("gport").value = st.settings.game.port; $("gboot").value = st.settings.game.boot; $("gfade").value = String(st.settings.game.fadeScale ?? 1); $("gcollect").checked = !!st.settings.game.collect; $("gunlock").checked = !!st.preset.unlockAll; $("gunlockhint").style.display = $("gunlock").checked ? "" : "none";
   $("gnetrelay").value = st.settings.game.netRelay || ""; $("gnet").value = st.settings.game.net || "off"; $("gnetname").value = st.settings.game.netName || ""; $("gnetaddr").value = st.settings.game.netAddress || ""; $("gnetport").value = st.settings.game.netPort || 27104; netShow();
   $("mdir").textContent = st.modelsDir; $("edir").textContent = st.exports; $("tdir").textContent = st.textures;
   renderOverrides(); renderPython(); renderGameFiles(); renderRecomp(); tick();
@@ -496,10 +547,8 @@ async function tick() {
     const s = await api("/api/status"); st.game = s.game; st.job = s.job;
     const g = s.game, running = g && g.running;
     $("start").disabled = !!running; $("stop").disabled = !running;
-    $("gstate").className = "pill " + (running ? (g.ready ? "ok" : "run") : ""); $("gstate").textContent = running ? (g.ready ? "running on port " + g.port : "starting…") : "stopped";
-    const link = "http://localhost:" + (g ? g.port : $("gport").value); $("gopen").href = link; $("gopen").style.display = running && g.ready ? "" : "none"; $("greplay").href = link + "/replay";
-    if (running && g.ready && !window.__opened) { window.__opened = true; window.open(link, "_blank"); }
-    if (!running) window.__opened = false;
+    $("gstate").className = "pill " + (running ? (g.ready ? "ok" : "run") : ""); $("gstate").textContent = running ? (g.failed ? "no game window: see the log" : g.ready ? "running" : "starting…") : "stopped"; if (running && g.failed) $("gstate").className = "pill";
+    const link = "http://localhost:" + (g ? g.port : $("gport").value); $("gctl").href = link + "/controls"; $("gctl").style.display = running && g.ready ? "" : "none"; $("greplay").href = link + "/replay";
     const gl = await api("/api/log?which=game&since=" + glogNext); appendLog($("glog"), gl.lines); glogNext = gl.next;
     const j = s.job;
     if (j) {
@@ -527,7 +576,11 @@ function renderRecomp() {
   const S = { ready: ["ok", "built for this default.exe"], missing: ["bad", "not built"], other: ["bad", "built for another default.exe: build again"] }[r.state];
   $("rcinfo").innerHTML = '<span class="pill ' + S[0] + '">' + S[1] + '</span> <span class="hint">compiler: ' + (r.compiler.ok ? esc(r.compiler.version) + ' <code>' + esc(r.compiler.clang) + '</code>' : esc(r.compiler.why)) + '</span>';
   $("rcrun").disabled = !r.compiler.ok || !r.exe;
+  const N = { ready: ["ok", "native version built: the game uses it"], missing: ["", "native version not built"], other: ["bad", "native version built for another default.exe: build again"], unsupported: ["", "native version: x64 processors only"] }[r.native] ?? ["", ""];
+  $("rcnativeinfo").innerHTML = '<span class="pill ' + N[0] + '">' + N[1] + '</span> The native version is the same game code compiled for your processor instead of WebAssembly: about 15% less processor time per frame, the same game. It takes 10–20 minutes and needs the full LLVM installed (on Windows the <code>LLVM-…-win64.exe</code> installer from <a href="https://github.com/llvm/llvm-project/releases" target="_blank">the LLVM releases</a>), not the compiler included here. ' + (r.nativeTools.ok ? 'Compiler: ' + esc(r.nativeTools.version) + ' <code>' + esc(r.nativeTools.clang) + '</code>' : '<span style="color:var(--dim)">' + esc(r.nativeTools.why) + '</span>');
+  $("rcnative").disabled = !r.nativeTools.ok || !r.exe || r.native === "unsupported";
 }
+$("rcnative").onclick = async () => { try { await api("/api/recomp", { native: true }); $("rcstate").textContent = "starting…"; } catch (e) { say(e); } };
 $("rcrun").onclick = async () => { try { await api("/api/recomp", {}); $("rcstate").textContent = "starting…"; } catch (e) { say(e); } };
 $("rccheck").onclick = async () => { try { st.recomp = await api("/api/recomp", { check: true }); renderRecomp(); } catch (e) { say(e); } };
 function renderGameFiles() {
@@ -538,7 +591,7 @@ function renderGameFiles() {
 $("gtosetup").onclick = e => { e.preventDefault(); document.querySelector('nav button[data-tab="setup"]').click(); };
 $("isorun").onclick = async () => { try { await api("/api/iso", { path: $("isopath").value, force: $("isoforce").checked }); $("isostate").textContent = "starting…"; } catch (e) { say(e); } };
 $("gunlock").onchange = () => { $("gunlockhint").style.display = $("gunlock").checked ? "" : "none"; };
-$("start").onclick = async () => { try { glogNext = 0; $("glog").textContent = ""; await api("/api/game/start", { port: Number($("gport").value), boot: $("gboot").value, fadeScale: Number($("gfade").value), unlockAll: $("gunlock").checked, net: $("gnet").value, netName: $("gnetname").value, netAddress: $("gnetaddr").value, netPort: Number($("gnetport").value), netRelay: $("gnetrelay").value }); } catch (e) { say(e); } };
+$("start").onclick = async () => { try { glogNext = 0; $("glog").textContent = ""; await api("/api/game/start", { port: Number($("gport").value), boot: $("gboot").value, fadeScale: Number($("gfade").value), unlockAll: $("gunlock").checked, collect: $("gcollect").checked, net: $("gnet").value, netName: $("gnetname").value, netAddress: $("gnetaddr").value, netPort: Number($("gnetport").value), netRelay: $("gnetrelay").value }); } catch (e) { say(e); } };
 // online: what to fill in, and while the game runs who is connected
 const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 function netShow() { const m = $("gnet").value; document.querySelectorAll(".netjoin").forEach(e => e.style.display = m === "join" ? "" : "none"); document.querySelectorAll(".neton").forEach(e => e.style.display = m === "off" ? "none" : ""); $("gnetport").parentElement.style.display = m === "off" || $("gnetrelay").value.trim() ? "none" : ""; $("gnetname").parentElement.style.display = m === "off" ? "none" : ""; netInfo(); }
@@ -576,6 +629,9 @@ $("inst").onclick = () => api("/api/install", {}).then(() => document.querySelec
 $("instai").onclick = () => api("/api/install", { ai: true }).then(() => document.querySelector('[data-tab=tex]').click()).catch(say);
 $("recheck").onclick = async () => { try { await api("/api/recheck", {}); load(); } catch (e) { say(e); } };
 load().catch(say);
+// links to our own pages that would open a tab (Controls & graphics, the career pages, /replay) open a window of their own
+document.addEventListener("click", e => { const a = e.target.closest?.("a[target=_blank]"); if (!a || !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(a.href)) return;
+  e.preventDefault(); api("/api/open", { url: a.href }).catch(() => window.open(a.href, "_blank")); });
 </script><script src="/roster.js"></script><script src="/tracks.js"></script><script src="/schedules.js"></script><script src="/career.js"></script><script src="/rookies.js"></script><script src="/sponsors.js"></script><script src="/brands.js"></script><script src="/help.js"></script></body></html>`;
 
 // ---------------------------------------------------------------- start
@@ -583,10 +639,7 @@ findPython();
 server.listen(PORT, "127.0.0.1", () => {
   const url = `http://localhost:${PORT}`;
   console.log(`NASCAR Thunder 2004 launcher: ${url}` + (python ? `  (${python.version})` : "  (Python not found: texture tools unavailable)"));
-  if (!argv.includes("--no-open")) {
-    const [c, a] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-    try { spawn(c, a, { stdio: "ignore", detached: true, windowsHide: true }).unref(); } catch {}
-  }
+  if (!argv.includes("--no-open")) openAppWindow(url, { width: 1280, height: 900 });   // (a window of its own: app-window.mjs)
 });
 const shutdown = () => { try { game?.proc.kill(); job?.proc.kill(); } catch {} process.exit(0); };
 process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown);

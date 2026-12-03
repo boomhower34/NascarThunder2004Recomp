@@ -63,7 +63,7 @@ function collect() {
   // (paths are relative to the file they are in: "./x.mjs", "../cpu/x.mjs", join(here, "render/play-client.js"))
   const pats = [/(?:import|export)[^"'`;]*?from\s*["'](\.{1,2}\/[^"']+)["']/g, /import\s+["'](\.{1,2}\/[^"']+)["']/g, /import\(\s*["'](\.{1,2}\/[^"']+)["']/g,
     /new URL\(\s*["'](\.{1,2}\/[^"']+)["']\s*,\s*import\.meta\.url/g,
-    /join\(\s*(?:here|HERE|dirname\(fileURLToPath\(import\.meta\.url\)\))\s*,\s*["']([^"'${}]+\.(?:mjs|js|json|py|csv|c))["']\s*\)/g,
+    /join\(\s*(?:here|HERE|dirname\(fileURLToPath\(import\.meta\.url\)\))\s*,\s*["']([^"'${}]+\.(?:mjs|js|json|py|csv|c|html))["']\s*\)/g,
     /^from (\w+) import/gm];
   while (todo.length) {
     let f = todo.pop();
@@ -78,9 +78,9 @@ function collect() {
 
 // ---------------------------------------------------------------- start files and README
 const LAUNCH = {
-  win: `@echo off\r\nrem Double-click to open the NASCAR Thunder 2004 launcher in your browser.\r\ncd /d "%~dp0app"\r\n"%~dp0app\\runtime\\node.exe" launcher.mjs %*\r\nif errorlevel 1 pause\r\n`,
-  mac: `#!/bin/sh\n# Double-click to open the NASCAR Thunder 2004 launcher in your browser.\ncd "$(dirname "$0")/app" || exit 1\nexec ./runtime/node launcher.mjs "$@"\n`,
-  linux: `#!/bin/sh\n# Run (or double-click) to open the NASCAR Thunder 2004 launcher in your browser.\ncd "$(dirname "$0")/app" || exit 1\nexec ./runtime/node launcher.mjs "$@"\n`,
+  win: `@echo off\r\nrem Double-click to open the NASCAR Thunder 2004 launcher in a window of its own.\r\ncd /d "%~dp0app"\r\n"%~dp0app\\runtime\\node.exe" launcher.mjs %*\r\nif errorlevel 1 pause\r\n`,
+  mac: `#!/bin/sh\n# Double-click to open the NASCAR Thunder 2004 launcher in a window of its own.\ncd "$(dirname "$0")/app" || exit 1\nexec ./runtime/node launcher.mjs "$@"\n`,
+  linux: `#!/bin/sh\n# Run (or double-click) to open the NASCAR Thunder 2004 launcher in a window of its own.\ncd "$(dirname "$0")/app" || exit 1\nexec ./runtime/node launcher.mjs "$@"\n`,
 };
 const README = (plat, start, clangNote) => `NASCAR Thunder 2004 recompiled — ${VERSION} (${plat})
 
@@ -88,7 +88,7 @@ This is a framework that runs YOUR OWN copy of EA's NASCAR Thunder 2004 (origina
 no game files and none of the game's code. You need a disc image of the game (.iso / .xiso) made from a copy you own.
 
 Getting started
-  1. Start the launcher: ${start}. It opens in your web browser.
+  1. Start the launcher: ${start}. It opens in a window of its own (Chrome or Edge in app mode; otherwise your browser).
   2. Setup tab -> "Game files": paste the path of your disc image and press Extract (about 3.2 GB is copied).
   3. Setup tab -> "Game code": press "Build game code" (5-15 minutes, once; it uses every processor core).
 ${clangNote}     If you skip this step the game still runs, but the first races stutter while it warms up a cache, and after that
@@ -353,6 +353,12 @@ for (const plat of PLATFORMS) {
       console.log(`${plat}: compiler ${tc.filter(f => /^bin\/(clang|wasm-ld)/.test(f.name)).map(f => basename(f.name)).join(" + ")}, ${(tc.reduce((n, f) => n + f.data.length, 0) / 2 ** 20).toFixed(0)} MB${tc.length > 2 ? ` (${tc.length} files with libraries and licences)` : ""}`);
     } catch (e) { console.log(`${plat}: NOT MADE: the compiler could not be included (${e.message}). Fix that, or pass --no-clang for packages without it.`); failed++; continue; }
   }
+  // the game window's add-on (built by tools/build-window.mjs; .node files are otherwise never shipped: the game code's
+  // native build is made on the player's machine) and, on Windows, SDL2 (zlib licence, native/README-SDL.txt)
+  const addon = `native/nt04-window-${p.sys.replace(/-arm64$/, "-x64")}.node`;
+  if (p.sys.endsWith("-x64") && fs.existsSync(join(HERE, addon))) entries.push({ name: `${APP}/${addon}`, data: fs.readFileSync(join(HERE, addon)) });
+  else console.log(`${plat}: no game window add-on for this platform (${addon}): the game will not open its window`);
+  for (const f of win ? ["native/SDL2.dll", "native/README-SDL.txt"] : ["native/README-SDL.txt"]) if (fs.existsSync(join(HERE, f))) entries.push({ name: `${APP}/${f}`, data: fs.readFileSync(join(HERE, f)) }); else if (win) console.log(`${plat}: ${f} missing: the game window needs it`);
   entries.push({ name: `${APP}/runtime/${win ? "node.exe" : "node"}`, data: rt.bin, mode: 0o755 });
   if (rt.license) entries.push({ name: `${APP}/runtime/LICENSE`, data: rt.license });
   entries.push({ name: `${NAME}/${start}`, data: Buffer.from(win ? LAUNCH.win : mac ? LAUNCH.mac : LAUNCH.linux), mode: 0o755 });

@@ -4856,3 +4856,367 @@ NT04_TIMER=coarse / fine forces a mode; the status line shows "late N" (frames s
   opens with the game stopped. Game page: a link in the bar under the game. a.btn styled like button.btn. Help topic
   "Career: the silly season" mentions it. Checked: launcher on a test Data folder served the saved report; both buttons
   render and open the page (84 rows).
+
+## Drivers page (user: "a page or place to see active driver ratings and stats")
+- driver-stats.mjs driverStats(db): every DRVR row (not DRID < 0 / CustomCar) with its car (running one first; status
+  Cup CTYP 1/2, Busch 3, Fill-in 4, Legend 0, Retired DSTT 1, No ride), team, SSTP prestige, SSCT contract, age, the
+  five ratings + overall (mean), DSKL by TTYP (0 short, 1 speedway, 2 superspeedway, 3 road and flat tracks), this
+  season (DRST YEAR = GINF.YEAR: points, CRNK, starts, wins, top 5 / 10, poles, avg start / finish = TSPS / TFPS over
+  RSTR, EARN) and career sums over all DRST rows (seasons with starts, CWIN titles). Mode from GINF.GMOD (1 season,
+  2 career, else quick race).
+- Game page: /drivers (src/render/drivers.html) and /drivers.json live from the game's database; link in the bar.
+- Snapshot <save>/drivers.json (saveDriverStats, seasons / careers only): gamecode calls onSaveDb after a save image
+  is loaded (0x147780, not nascar.db) and after every database save (0x1477d0); main.mjs writes it.
+- Launcher: /drivers + /drivers.json (the running game's live data when it is in a season / career, else the
+  snapshot of the active preset); "Drivers" buttons on the Play and Career tabs. Help topic updated.
+- Page: views Ratings / This season / Career totals, series filter, search, sortable, click a row for everything,
+  player's row highlighted. Checked: simulated 3 off-seasons + 5 races (scratch _to_delete/bench/drvtest.mjs):
+  114 drivers (Cup 38, Busch 15, fill-in 26, ...); page rendered at 1320 / 390 px, light and dark, no errors; the
+  launcher served the snapshot with the game stopped.
+- Moved (user: "add these in a career section ... so it isn't all together with other settings"): launcher tab
+  "Career stats" (after Career) with Drivers / Silly season report picked by two buttons, Refresh and "Open in a new
+  tab"; the page shown in an iframe (?embed: the launcher's colours, no page title; the tab is wider than the others,
+  up to 1440 px). The buttons on the Play and Career tabs are gone; the game page keeps its two links. Help points to
+  the tab. Checked: rendered with the launcher's served files at 1500 px.
+
+## Career season history (user: "a season history that records the different race stats and other season stats ... for the career")
+- The game keeps one season of race results: DRRS (per car and race; SPOS / EPOS count from 0, NLAP, NLLD, CPNT +
+  BONU, EARN, FLAP fastest lap s, TSPD) and RSTT (per race: NLCH lead changes, RSCL cautions, RCLP caution laps,
+  CPTS / DPTS / FPTS / PPTS make points). 0xAFCE0 (next season start) deletes them: "delete from RSTT" (0xafcea, GINF
+  still the old year), then "delete from DRRS" (0x1119f / 0x111ec, GINF already the next year), AWTD (0xafcf6),
+  AWKY (0xafd02). DRST keeps every year's driver totals.
+- career-history.mjs: gamecode calls onResultsReset before either unfiltered delete; archiveSeason (career only,
+  GMOD 2) copies them into our tables SHRR (results + the car's TMID / CNUM), SHRS (summaries), SHSD (each driver's
+  team / number / series at the end of the season), STAB UFIL 2 so career saves keep them (checked: the save written
+  after New Season holds SHRR 537 / SHRS 13 / SHSD 42). Year: GINF.YEAR, or the year before when DRST has no starts
+  for it (the DRRS delete). Emptied for a new career (0x148510 with DRVR) and for a loaded save without them.
+- historyData: seasons from the kept tables + the live DRRS / RSTT for GINF.YEAR (+ the schedule's races still to
+  run) + DRST standings (years >= 2003; earlier DRST rows are the game's real history). RACE.ASTY 1 / 2 / 4 are
+  exhibitions (3 = Daytona 500). Retired drivers have no number / team in the kept results (the silly season ran
+  before the reset and parked their cars).
+- Pages: game page /history (+ link), launcher /history + /history.json (live from a running career, else
+  <save>/history.json written with drivers.json on every save load / save), Career stats tab "Season history".
+- Checked on a copy of the user's career (save-11242259, end of 2004): New Season kept 537 results / 13 summaries;
+  the 2004 season page: champion Gordon 1852, 12 races + 1 exhibition, full results per race; the mid-season backup
+  (11242114) shows 8 races run and 5 to come. Not kept: awards (AWKY / AWTD; award names not found yet).
+
+## The game's own silly season recorded (user: "have the game's silly-season changes saved even if it isn't checked")
+- installSillySeason now always runs (gamecode); with sillySeason.enabled off it only hooks 0xB0260 to record: a
+  snapshot of DRVR (DSTT, RETY) and CARS (DRID, CCRC, CTYP), the original routine via nested (passThrough), then
+  offSeasonChanges compares: newly retired (DSTT 1 with RETY set; DDRV twins get RETY 0 and are skipped), Cup / Busch
+  cars parked (with "after X moved up" when the driver now has another running car), cars with a new driver (from a
+  Busch car: "moves up from Busch", from a pool car or none: "Rookie ... gets", else "takes over"; "replacing" the
+  old driver). The report (source "game", career only) goes the same way as ours: silly-season.log, <save>/
+  silly-season.json, the report page ("The game's own silly season").
+- Checked on a copy of the user's end-of-2004 save with the settings off: two runs recorded 9 and 5 lines (Petty and
+  Elliott retire, Busch drivers moved up into the #9 / #45 / #11, their Busch cars parked; the game's random draws
+  differ between runs). The game's routine itself is unchanged (it runs as before).
+
+## Pit box sheet for sponsor schemes (user: the 768 x 384 pit box sheet "also on game drivers")
+- Game drivers already had it: the game driver editor has the "Pit box crew and tool cart" section, and
+  rosterPitBoxes uses withGame (added + edited game drivers), so roster/textures/pitbox/<crid>.png works for them.
+- Sponsor schemes: roster/sponsors/<id>/pitbox.png (sponsors-server kind=pitBox, 2 : 1 checked; Sponsors tab
+  "Pit box crew and tool cart (optional)" with the game's sheet as template), withSponsors scheme.pitBox.
+  gamecode sponsorPitBox(crid): the car's raced CRSK row CTID SPONSOR_START_BASE + i (sponsorStarts) or
+  SPONSOR_DEAL_BASE + slot (SSSP SCHM) -> that scheme's sheet; it comes before the driver's own (as the sponsor's paint
+  and crew do). Sheets carry .key (c<crid> / s<id>) so gl-remote's texture name pb:<key> is shared by a sponsor's cars
+  and changes when a car's dressing changes. Checked with a stub: a start car and a deal car both get the sheet
+  (768 x 384, key s3), an undressed car none.
+- Pit box sheet vs uniforms: different textures, both apply: the sheet is the wall crew + cart of every car along pit
+  road (TK_PBNR PITBOX), the uniforms the crew servicing the car in the stop (CHARTEX PTEX, player's car only).
+
+## Game page: the picture moved with the status line (user video)
+- The page centred everything vertically (body justify-content center) and the status line (fps, screens, timings,
+  updated every second) shared a wrapping flex row with the key hints: when its text got longer or shorter the row
+  went from one line to two, the page's height changed and the canvas jumped. Now the page starts at the top, the
+  status sits on its own single line (no wrap, ellipsis, tabular digits). Checked in a browser with three status
+  texts of different length at 2466 x 1332 and 1280 x 720: the canvas keeps the same place and size.
+
+## Race load hung with many high-resolution paints (user: "changed a lot of the paint schemes ... stuck on loading into a career race")
+- 39 replaced game paints (roster/paint/stock_*.png, 2048 px) -> 39 x 5.5 MB DXT5 sheets in the game's memory at the
+  race load: our heap (0x01000000 + 0x0E000000, must stay below 0x10000000 for D3D's 28-bit physical addresses) was
+  full (top 234.9 MB). The failed allocation was not reported; the game then wrote 3 at a 0x80 stride from a null
+  pointer over 0x11000-0x2A0000 (20,963 dwords), including its own query texts ("sele\x03..."). The next query with a
+  damaged text sent tokenize into an endless loop (an unterminated ' gave indexOf -1, i = 0) that grew the JS heap
+  until Node died: the page stayed on the loading screen.
+- Fix 1 (gamecode paintCap / newPaintBudget): per CARDATA open (one race load) a budget: 2048 for the human players'
+  cars and while the 2048 sheets stay under 80 MB (~14 cars), the rest 1024 (1.4 MB). Roster, game-car and sponsor
+  paints all count. NT04_PAINT_MAX set by hand still caps every car. The disk cache names race paints by size
+  (.race2048.bin / .race1024.bin) so a car can switch without rebuilding each time.
+- Fix 2 (nascar-db tokenize): an unterminated name throws (the query fails) instead of looping.
+- Checked with the user's roster: heap 234.9 -> 172.8 MB at the race load, no stride writes (3 normal changes), the
+  race starts and draws (Watkins Glen quick race, 43 cars). DB selftest passes.
+
+## Full-size paints drawn by the renderer (step 1 of "better graphics"; replaces the in-game 2048 sheets by default)
+- The game now gets every roster / game-car / sponsor paint in its own 512 paletted format (paintCap 512, encodePaint:
+  the size and memory of a stock paint), menus and race alike. gamecode hdRegister keys the made entry by its level-0
+  bytes (mmap-tex paintSig: FNV-1a over every byte + length) to a full-size PNG (<= 2048, a flattened picture gets the
+  paint's alpha), made once: roster/paint/.cache/<picture>.<key>.hd.png, sponsor paints roster/sponsors/<id>/.cache/.
+- gl-remote texture0: a newly sent P8 texture (square, >= 128) whose bytes match sends "texpng" (the PNG) after its
+  texsrc; FramePacker passes the bytes; play-client decodes them with createImageBitmap (off the main thread) and
+  replaces the texture's image when ready (t.gen guards a texture re-uploaded or freed meanwhile). Mipmaps follow the
+  filtering option as for any texture.
+- NT04_PAINT_MODE=game: the old way (1024 / 2048 DXT5 in the game's memory with the 80 MB budget).
+- Checked with the user's roster (Watkins Glen, 43 cars, recorded RemoteRenderer stream replayed in headless Chromium at
+  render scale 2): 42 paints registered, 42 PNGs sent (80 MB once at the race start); the same frame with the PNGs
+  ignored vs used: the Coors Light #40's lettering, sponsor decals and the #20's number go from the 512 copy's blur
+  to sharp. Game heap as with stock paints.
+
+## The game's 3D textures replaced by the renderer (tex-replace.mjs; user: "apply it to the other textures")
+- gl-remote texture0, for every texture sent to the page (not linear / render targets, not a registered paint): key
+  <w>x<h>_<fmt>_<FNV-1a of level-0 bytes>[_p<FNV-1a of the palette>] (8 hex digits each). textures/game/**: any PNG
+  whose name ends in a key replaces that texture ("texpng", same path as paints); a name without the palette part
+  covers every palette. The game keeps its own textures in its memory.
+- Collecting: NT04_DUMP_TEXTURES=<dir> (launcher Play tab "Collect the game's 3D textures", dir exports/game): each
+  key once as <key>.png (decodePixels + encodePNG, written a few ms per step in stepBegin; blank ones skipped; a
+  paletted texture with more than 8 palettes, the per-car tinted pit box, gives 8).
+- upscale_textures.py --dumped <dir>: upscales those into <out>/game keeping the names (--bundles none for only
+  them); launcher Textures tab lists "3D textures collected while playing" (game) with the UI sets; Overrides can
+  remove them. uis-render's override scan skips textures/game.
+- Checked (user's roster, Watkins Glen): 213 textures collected in one race start; every one given a 2x copy with
+  magenta lines -> the replayed stream shows the track, walls, fences, sky, glass, tyres and the race's 3D badges with
+  the lines (230 replacements sent), the HD paints still in place. Python --dumped run on 3 of them: 2x outputs with
+  the same names.
+
+## Native game window (docs/native-window.md), milestone 1
+- src/native/nt04-window.c: Node add-on, SDL2 loaded at run time (uv_dlopen from the Node process; SDL2.dll in native/ on Windows), OpenGL 3.3 core context, events (quit, keys, resize, controller buttons / axes), clear / present / readPixels. tools/build-window.mjs cross-builds win32 / linux / darwin x64 (clang + lld, no C library). Checked on Linux under Xvfb (Mesa llvmpipe 4.5 core): opens, clears, reads back the colour. tools/window-test.mjs for a check on the player machine.
+- Milestone 2 (and the start of 4): the renderer itself runs in the game window. nt04-window.c exports.gl: the ~90
+  WebGL2 calls play-client.js makes, mapped to OpenGL 3.3 (gl-shim.inc generated by tools/gen-gl-shim.py for the plain
+  ones, gl-special.inc for objects / strings / data); webgl-shim.mjs gives play-client a WebGL2 context on it
+  (objects hold GL names, GLSL ES 3.00 -> 3.30 core header, ImageBitmap = decoded PNG); window-host.mjs runs the
+  unchanged play-client.js in a vm context with a small DOM, file-backed localStorage, rAF per pass, fetch to
+  main.mjs answer(), the ea-mad import pointed at src/game, keyboard from SDL scancodes -> KeyboardEvent.code, and a
+  WebSocket that is the game. Presents only when something was drawn (swap interval 0: the game paces itself).
+- tools/window-replay.mjs <stream>: the recorded Watkins Glen stream in the window (Mesa, scale 2) gives the same picture
+  as the browser replay (side by side: identical apart from the browser's letterbox).
+- main.mjs --window / NT04_WINDOW=1 (launcher Play tab "Own game window (early test)"): the page link is the window
+  (remote.sink -> host.deliver, page messages -> clientMsg); NT04_WINDOW_SHOT=<png>:<s> for tests. Checked on the user's
+  machine's VM under Xvfb: boots to the main menu with the menu video playing in the window.
+- Not yet: sound (AudioWorklet stand-in -> SDL audio), controllers / wheels (SDL game controllers -> the page's
+  navigator.getGamepads), rumble, the race leaderboard / status overlays (DOM in the page), full screen, vsync option.
+- Window did not come up from the launcher: it starts the game with windowsHide, and Windows turns a hidden-started process's first window show into a hide. The launcher now starts it shown in window mode, and the add-on hides / shows / raises the window once after creating it.
+- Crash when a race started in the window: the race leaderboard (play-client raceBoard.place) reads the page global innerWidth, which the window host did not have; the ReferenceError went out of host.deliver into main.mjs and ended the process. Reproduced by feeding 20 recorded race-hud messages to the host (old: crash at play-client.js:1684; new: none). Now innerWidth / innerHeight / screen exist, and errors in the page's message handling, animation frames and timers are reported once each instead of ending the game.
+- Window step 3: sound (IAUD blocks taken out before the page and queued to an SDL audio device at their rate, volume / mute from the page's nt04.audio; a queue over 120 ms drops the block so sound does not lag), controllers and wheels (SDL game controllers -> standard-layout Gamepad objects with rumble through vibrationActuator; other joysticks raw with Chrome-style ids and the hat as Chrome's POV axis, so the page's pad / wheel code runs unchanged), full screen on F11 / Alt+Enter (desktop resolution, borderless, cursor hidden). Wheel profiles live in the page's storage, so the window does not have the browser's yet; the leaderboard overlay (DOM) is not drawn yet.
+- Race slow in the window (user): the frame replay ran on the game's own thread, so game steps and drawing took turns (the browser page had its own process). Now window-worker.mjs runs the window host on a worker thread (messages moved, not copied, when they own their buffer; the page's fetches answered by the game thread). webgl-shim returns a plain object (the Proxy trapped every one of ~50,000 calls a frame). Full-size paint PNGs are decoded on two png-worker.mjs threads (2048 px: ~170 ms each) and kept (up to ~1 GB), so the car select does not decode a paint again each time it comes up. Boot to the menu checked again in the worker.
+
+## Game window: car select pauses (2026-11-27)
+- hitches.log only saw the page's own rAF gaps; in the game window a stall of the game thread leaves the window
+  drawing the same picture, so nothing was logged. Now also logged: the game's own steps over 100 ms ("game step"),
+  and the window thread's slow steps over 60 ms ("window thread: ..."), lines marked "window frame" vs "page frame".
+- Full-size paint uploads in the window: a 2048 picture is 16 MB; it now goes up ~2 MB per frame into a texture of
+  its own (play-client hdUpload) that replaces the small one when complete, instead of one 16 MB texImage2D.
+- gl-remote keeps the HD paint PNG bytes (up to 256 MB) instead of reading the file each time a car is shown.
+- Test hooks: NT04_WINDOW_KEYS="<ms>:<code>,..." (keys into the window), NT04_WINDOW_PROF=<ms> (print slow steps).
+- Measurements under Xvfb use llvmpipe (software GL): its draw costs swamp everything; NVIDIA numbers need the
+  player's log.
+- Paint scheme switches in the car select: the player's log shows game steps of 700-880 ms (screens 0/1 0/6 0/8 2/1)
+  per switch: the game thread, not the window. logs/stalls.log (src/game/stall-prof.mjs, V8 sampling profiler
+  always running, NT04_STALL_PROF=0 off) now records what each step over 250 ms spent its time in.
+- Sponsor scheme paints were drawn (number) and encoded anew every time the front end's archive was opened (no
+  cache, unlike roster paints): now kept in memory and in sponsors/<id>/.cache/<key>.<fe|raceN>.bin.
+- stalls.log (player, car 28's four schemes): each scheme's first showing 0.5-0.7 s = decodePNG of the picture (twice:
+  once for the paint, again for the full-size picture), encodePaint, encodePNG + write of the .hd.png. Now: the picture
+  decoded once (paint-prep.mjs, shared), and every roster / stock paint's front-end files made ahead by a worker
+  (paint-worker.mjs, queued from withRosterPaints / withCarPaints the first time CARRESFE opens; NT04_PAINT_PREP=0 off).
+  Test (VM, 151 paints, empty cache): all made in ~60 s in the background; second run rebuilt nothing.
+- A picture's .hd.png of another key is no longer removed when one is made (the front end's and the race's templates
+  differ: they removed each other); only full-size pictures older than the picture itself go.
+
+## Game window: controls page (2026-11-28)
+- /controls (src/render/controls.html): the window's devices via /window/state (main asks the window thread for
+  window-host pads() / store() each poll; the shader cache is left out), changes via /window/set?k=&v= (nt04.wheels,
+  keys, gfx, audio, aspect, board* only) -> worker setStore -> a "storage" event in the page, which play-client now
+  handles (wheel profiles, key map, graphics, volume): browser tabs pick up each other's changes the same way.
+- Browser wheel profiles copied by USB vendor:product (Chrome and SDL name a device differently); axis numbers can
+  differ between them, so the page asks to check steering / pedals after copying.
+
+## Game window: leaderboard and status line (2026-11-28)
+- The page's race board is HTML (play-client raceBoard); in the window its element is a stub whose innerHTML the host
+  now reads each presented frame: parsed (div.hd / div.tabs / table rows / div.ft, span.tag / .yel), laid out with
+  the stylesheet's sizes scaled to the window (12 px -> H / 62, 11..32 px) and colours, filled on the CPU (~25 ms,
+  only when the markup or size changes) and drawn top right as in the browser. Status line: F9.
+- Text: src/native/ttf.mjs reads a system font at run time (no font shipped): glyf outlines, compound glyphs, cmap 4/12,
+  exact-area coverage fill (font-rs method), glyphs cached per size.
+
+## Window only (2026-11-29)
+- main.mjs always opens the game window (NT04_WINDOW=0: none, for tests); the browser play page is gone: / is a page
+  of links to the tools, a page's WebSocket no longer takes the game over, /replay stays (capture viewer).
+- Launcher: the "Own game window" option and the game-page tab are gone; "Controls & graphics" shows while the game
+  runs; a window that cannot open shows as "no game window: see the log".
+- /controls gained the key map editor and the leaderboard's controller button (the old page's Controls panel);
+  play-client takes nt04.boardButton from a storage event too. Help tab rewritten for the window.
+- Old versions of main.mjs / launcher.mjs: _to_delete/*.before-window-only.
+- Release packages lacked the game window: make-release.mjs never ships .node files (the game code's native build is
+  made per machine) and its file search did not follow join(here, "...html"). Now: native/nt04-window-<os>-x64.node
+  added per package (and SDL2.dll + README-SDL.txt on Windows; macOS / Linux use the system's SDL2), and .html files
+  referenced through join(here, ...) are collected (controls / drivers / history / silly season pages were missing too).
+
+## Launcher and tools in windows (2026-11-30)
+- src/launcher/app-window.mjs: Chrome / Edge / Chromium / Brave in app mode (--app=<url>, no tabs or address bar),
+  the browser's own profile (pages keep their storage); none found: the default browser. NT04_APP_BROWSER=<path|none>.
+- The launcher opens that way at start; its links to local pages (target=_blank) go through POST /api/open (local
+  addresses only) instead of opening tabs; F10 in the game window opens Controls & graphics (window-host ->
+  {t:"openControls"} -> main.mjs).
+
+## Game window: settings menu (2026-11-30)
+- F10 in the window: src/native/window-settings.mjs, drawn with the overlay text: Graphics (AA, render scale,
+  filtering, full screen), Sound (volume, mute), Display (F3 picture, F4 leaderboard, F9 status line), Keyboard keys
+  (each pad input: press a key to add / take it off; defaults), Controllers and wheels (device, leaderboard button,
+  use as wheel, steering / throttle / brake / hat capture as the controls page does, invert, lock, dead zone, curve,
+  wheel buttons, forget). Same store keys as the page (setStore -> "storage" event). Keyboard and pads go to the
+  menu only while it is open (navigator.getGamepads returns none to the page). DEFAULT_KEYS / CONTROLS read from
+  play-client.js's source. A still screen is redrawn (page show()) so the menu appears and goes away at once.
+
+## Wide picture (F3) and the rear-view mirror (2026-12-01)
+- Wide: the 3D picture is stretched over the 16:9 view, the UI keeps its proportions (854 x 480 over the whole view),
+  so the mirror (inset viewport 227, 37, 182 x 60) stretched past its HUD frame on both sides.
+- Now (play-client insetTarget): in wide mode, draws and clears into an inset rectangle of the presented back buffer
+  go to a target of their own (<id>:inset, cleared together with the picture's full clear: the mirror relies on that
+  for its depth); the main picture then holds the whole scene behind the mirror; show() blits each inset rectangle to
+  where the UI's 4:3 layout puts it in the wide layout (x: (854 - 640/0.925)/2 + x/640 * 640/0.925 over 854; y likewise
+  with 480/0.925), which is where the HUD's frame is. The aspect comes out as in the 4:3 picture.
+
+## Post-processing (2026-12-01)
+- play-client postDraw: in show(), the 3D picture (render target) goes through one final shader instead of the plain
+  blit when any of gfx.fxaa / sharpen / bloom / color is on: FXAA (the compact 3.x form, on the target's own pixels),
+  contrast-adaptive sharpening (after AMD CAS, cross neighbourhood), bloom (bright pass with a soft threshold 0.62 at
+  1/4 size, 9-tap separable blur twice, added back), colour (vivid: saturation 1.22, contrast 1.07; film: ACES fit at
+  1.3 exposure). The UI layer and the loading screen (fit43) are not processed; the wide picture's mirror (inset
+  blit) neither. Settings in the F10 menu's Graphics page and on /controls; storage events carry them.
+
+## Car reflections: how the game does them (2026-12-01, for later)
+- Race car body draws (poc-stream: vs 1613 / ps 9 and vs 1620 / ps 10, the paint in stage 0): stage 2 a 128 x 128
+  texture shared by all cars (id 912 in that stream, black in RGB: a lookup), stage 3 a 256 x 64 picture of the
+  track's surroundings (ids 1619 / 1624: dark panorama strip), the reflection. The vertex program computes the
+  reflection vector (R6 = V - 2 (V.N) N) and a paraboloid-style mapping (|r.x| split, C[8].x threshold, C[23..27]
+  transforms) into O[12] for stage 3: the strip is two halves of an environment map, fixed per track.
+- Options weighed with the player (skipped for now): rebuild the strip each frame from the screen (approximate), an
+  upscaled / brightened strip plus a clear-coat term, or true cube maps (needs the camera matrices of every program).
+- window-host api.__eval(code): runs code in the page's context (tests: hooks on draw / resource).
+
+## Field spread per track (2026-12-01)
+- TRCK.AISF (0.7 plate .. 5 road) looked like a spread factor but changing it changed nothing (the race is
+  bit-for-bit the same); no query names it.
+- Car records (0x2951E0 + k x 0x5C0, slot 0 = player 1): +0x1D4, +0x1DC, +0x1E0, +0x1E4, +0x1E8 are floats ~0.6-1.0
+  set from the ratings at session start (all equal when DRVR / DSKL ratings are squeezed to their mean; found by
+  diffing the records of two runs). Scaling them around the AI field's mean right after the start (bench
+  _to_delete/bench/spread.mjs, deterministic: same inputs, same race), 150 s of green, gap leader -> 20th (laps):
+  Michigan 0% 0.037, 100% 0.056, 300% 0.115; Bristol 0% 0.102, 100% 0.333, 300% 0.410. Leader pace unchanged.
+- src/game/field-spread.mjs (main.mjs step, every 20 frames): roster/field-spread.json { default, tracks: { TRID:
+  percent } }, re-read every 2 s; values the game (re)writes become the base again; players' slots (CARS PLID >= 0
+  count) left alone. Launcher Tracks tab "Field spread": a slider per track name (all its TRIDs), saved as moved
+  (tracks-server GET / POST /api/tracks/spread).
+
+## Game window: multi-second freezes in heavy spots (2026-12-01, Lowe's turn 4)
+- Player's log: hitches of 1-5 s with "frames drawn 93 1492 ms, 3D msg 92" (16 ms to draw each frame: render scale
+  4, MSAA 8x, catch fence distance 4x) while the game's steps stayed ~17 ms.
+- Cause: the page queues frames only while its animation frames ran in the last 100 ms (for hidden browser tabs it
+  draws on arrival). Once one frame took long, every following message was drawn on arrival; in the window that
+  happens inside the thread's message handling, so its timer (rAF + present) never ran while frames kept coming:
+  frames were drawn but none shown until the stream eased.
+- Fix (play-client): in the window (location.host "window") frames always go to the queue; paceTick draws only the
+  newest of the waiting frames, the older ones only apply their resources (skipDraws; held frames, the loading
+  screen's fade, are still all drawn). Acks still go out per frame, so the game's flow control is unchanged.
+
+## Where the window's frame time goes (2026-12-02)
+- Measured here before choosing the C drawing loop: the page's own code for a 2,000-draw race frame (Pocono stream,
+  GL calls stubbed out) costs ~4.3-4.8 ms on this VM's CPU, ~7,000 GL calls a frame; a call into the add-on costs
+  ~0.02-0.03 us (bindVertexArray / enable / uniform4fv x 1e6), so crossing into C is not where time goes. Moving
+  the loop into C would save at most the ~4 ms of page code; the player's 16 ms frames at Lowe's turn 4 are mostly
+  inside OpenGL (driver / GPU: render scale 4 x MSAA 8).
+- F9 in the window now also shows "window N fps: draw X ms = code A + OpenGL B [top three GL functions] | present C"
+  (window-host: gl methods timed while the status line is up; slow-frame lines in hitches.log carry it too).
+  On llvmpipe: code 7 + OpenGL 29 (drawElements 16, drawArrays 9).
+- Regression from the frame skipping (2026-12-02, player: sparks and exhaust fire above the cars): a skipped draw
+  also skipped its vertex constants, but frames send constants incrementally (only the registers that changed), so
+  after a skipped frame later draws used stale registers. The particle program (vs 9328 in sparks-stream: centre
+  through C[117+a0..119+a0], projection C[133+a0..136+a0], a0 = C[100].x) gets those matrices rarely, so sparks and
+  exhaust fire were placed with old matrices. Now a skipped draw still copies its constants (keepConsts) and clears
+  sameOk (the next OP_DRAW_SAME cannot rely on GL state of a draw that was not made); legacy JSON frames are no longer
+  skipped. Check: sparks-stream frame 252 replayed with the first 249 frames skipped = drawn in full (mean pixel
+  difference 0.01).
+
+## 2026-12-02 — window: OpenGL on its own thread
+- Native game-code build is now a launcher button (recomp.mjs --native; findNativeTools finds clang + lld / lld-link).
+- Window renderer: WebGL calls are recorded as commands (webgl-shim.mjs encoder, gl-ops.mjs) and run by a drawing
+  thread in nt04-window.c (gl-special.inc exec()). Details: docs/native-window.md "Drawing thread".
+- The old per-call N-API wrappers (exports.gl) are gone; N.submit / query / thread / stats / debug replace them.
+- Pitfall found: stats reset from the JS thread raced the thread's swap-time accumulator (a 350 ms "max" artefact once
+  per second); swap time is now read as a difference, never reset from outside.
+- On the VM the full game with the player's settings (scale 4, MSAA 8) backs up in both modes: llvmpipe, not the thread.
+
+## 2026-12-02 — draw recording (gl-remote.mjs) on the game thread
+Bench: _to_delete/bench/capbench.mjs (bot race at the career's track, recorder attached at the green, blocks of frames
+with recording on / off; PROF=1 profile, WHO=<fn> call paths, SPIKES=1 slow frames and what they recorded, TEE=<module>
+a second recorder fed the same calls and every message compared byte for byte).
+- VM (2 cores): game step 5.0-5.3 ms without recording, +5.1-5.7 ms with it (~1,440 draws a frame, ~3.5 µs a draw).
+  The profile is flat: no single line over ~2.5 %.
+- Changes: block / index / texture checks read the game's memory region in place (at(): no Buffer view per draw);
+  frame buffers come back from the packing worker and are reused (no 1.25 MB of fresh zeroed memory per frame);
+  constants() looks the declaration constants up in a mask instead of two Map lookups per component. Recording cost
+  -10-15 % (VM noise ±0.5 ms). Output byte-identical to the old recorder (TEE, 1,198 messages).
+- The real hitch: pit road coming into view decoded each roster / sponsor pit box PNG on the game thread (~70-85 ms
+  each, two at once = a 160-185 ms frame). They now decode on a worker (gamecode sheetLater, ../native/png-worker.mjs),
+  started when the race's TK_PBNR loads (warmPitBoxes); the game's own sheet shows until a picture is ready. The
+  finished pit box picture (with the game sheet's alpha) is kept in gl-remote (pbPx) so a re-send after eviction does
+  not rebuild it. Worst frame in the bench: 185 ms -> 32 ms.
+
+## 2026-12-02 — draw recording in C (the recompiled code's fast path)
+- Repeat draws (DrawIndexedVertices / DrawVertices whose state, program, index block and vertex blocks are what the
+  recorder last saw) are recorded inside the recompiled code (recomp.mjs prelude rec_draw, nhook ids 7 / 8) without a
+  call into JavaScript: the same OP_DRAW_SAME words RemoteRenderer.record writes. Anything else returns 0 and the
+  JavaScript hook records it as before.
+- The recorder's state the C code reads lives in one block (gl-remote RecState): private until the game's code runs
+  recompiled, then copied into guest memory at RECA 0x0F600000 (10 MB, after the thread stacks at 0x0F200000-
+  0x0F600000; NST[40] = its address). Header words RH_*, offsets RL_* (the same numbers in rec_draw): the command
+  words (the frame's words are copied out at send), BUF (block entries: id, hash, same, probe, used, dead; JS BufEnt
+  objects read them), ITAB / VTAB (index / vertex block tables, 4-way sets, an entry live while its buffer slot holds
+  its id), PROG (vertex programs: registers, own constants), the quick check's previous values (QP, TSSP, viewport
+  generation, clamp), the constant shadow. d3d-hle mirrors the device state the quick check reads into it (mirrorTo:
+  shaders, targets, render state generations, zRemap, viewport generation, textures).
+- Draws while not recording are only counted in C (folded into the stats at present).
+- NT04_REC_NATIVE=0: off (JavaScript records every draw). NT04_REC_VERIFY=1 (tests): the C code writes what it would
+  record to a scratch area and declines; JavaScript records the draw and compares: 0 differences in ~1.4 million draws
+  (capbench, three runs). Declines by reason in RH_WHY (capbench prints them): state changed since the previous draw
+  (~25 % of draws: the full state path stays in JavaScript), index / vertex bytes changed (~10 %), block not yet in the
+  tables (~8 %).
+- VM, bot race, WebAssembly build: frame with recording 12.0-13.1 ms -> 10.1-10.9 ms; without recording (draws only
+  counted) 5.9-6.5 -> 5.2-6.0 ms.
+- Needs the game code rebuilt (launcher: build / native build); an older build simply never takes the fast path.
+- VM, native build (recomp-native-linux-x64.node): frame with recording 11.0-11.4 -> 8.7-9.4 ms (-19 %); without
+  recording 4.9-5.2 -> 4.1-4.5 ms.
+
+## 2026-12-03 — draw recording in C, stage 2: the full state path
+- rec_draw now also records draws whose state changed since the previous draw (record's full path: OP_DRAW with the
+  48 state words, or OP_DRAW_SAME when they come out the same), and handles a change of vertex program (the constants
+  of both programs' declarations, sorted, as record constants does). What it reads that JavaScript keeps:
+  - render target size (RH.RTC, per frame), render states / viewport mirrored when their generations change (RH.SV,
+    RH.RS, RH.VPF, with the generations they belong to), the render targets list (RL.TGT, NTGT; more than 16: off);
+  - textures: the TEX table (TexEnt: id, probe, light probe, same, used, dead, frame checked, w, h, linear, level-0
+    bytes) and TTAB (4-way sets by texture0's tk): C probes a texture once a frame exactly as texture0 does and marks
+    it checked; texture0 returns at once for an entry already checked this frame. A changed texture, a new one, or a
+    pit box candidate (the sheet's size, gamecode pitBox) goes to JavaScript;
+  - the pixel state: the previous lookup's 31 numbers (RL.PSIG; record pixelState) and its key; the pixel shader and
+    the shader table's generation they came from (d3d-hle shaders is a GenMap, mirrored at M + 13). A new pixel state:
+    JavaScript.
+- Self-check (NT04_REC_VERIFY=1): 0 differences in ~610,000 draws per run. Declined (~25 % of draws now): index /
+  vertex bytes changed or not yet seen (~17 %), render states changed since JavaScript last mirrored them (~5 %),
+  pixel state changed (~4 %), pit box size candidates (~3 %).
+- In-process comparison (capbench CAB=1: both blocks record, C on / off), WebAssembly build, VM: 10.5-10.9 ms ->
+  8.4 ms a frame (-21 %). JavaScript recording code left: ~1 ms a frame.
+- Native build (Linux, VM), same comparison: 9.05 ms -> 6.5 ms a frame (-28 %).
+
+## 2026-12-03 — the pause every 20-25 s: the stall profiler itself
+- Player's video: short pauses at ~9, 33, 57, 82 s (status line "late 4-20", game steps only 8-16 ms). The new
+  late-frame lines (main.mjs: a frame starting over 12 ms late logs what the game's thread did since the last step)
+  showed 60-100 ms gaps with almost no samples, every 20-25 s: the gaps were the stall profiler (stall-prof.mjs)
+  restarting its profile every 20 s (stop + start of V8's sampling profiler on the game's thread).
+- stall-prof is now off by default (NT04_STALL_PROF=1 turns it on, for hunting long steps). Without it, late frames
+  over 30 ms go to logs/hitches.log ("late frame: ...", with the garbage collection share and the timer mode).
+
+## 2026-12-03 — race board after a pause
+- The pause menu takes the race process out of state 10, and race-hud dropped its race then: on return it started
+  over (pit stops gone; laps led recounted, every lap so far credited to the leader of the moment, with his bonus).
+  Now the gathered race is kept while the same race (table, RAID, session, lap counts not gone back) comes back, and
+  game time spent paused is left out of the board's lap times, gaps and pit times (race.off).
+- Test: _to_delete/bench/pausehud.mjs (bot race, pause, resume): laps led and gaps carry on as before the pause.

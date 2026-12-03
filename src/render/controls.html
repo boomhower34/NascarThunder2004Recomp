@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Window Controls</title>
+<style>
+:root { --bg: #f4f5f7; --card: #fff; --ink: #1c2230; --dim: #687083; --line: #e2e5ea; --acc: #2457c5; --bar: #dfe6f5; --on: #e8eefc; --ok: #1d7a46; --warn: #a15c00; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14171d; --card: #1d212a; --ink: #e6e8ee; --dim: #9098aa; --line: #2c313c; --acc: #7aa2ff; --bar: #2a3550; --on: #26304a; --ok: #5fd08f; --warn: #f0b24a; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; display: grid; gap: 14px; }
+h1 { font-size: 22px; margin: 0; } h2 { font-size: 15px; margin: 0 0 10px; }
+.dim { color: var(--dim); } .ok { color: var(--ok); } .warn { color: var(--warn); }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 6px 0; }
+select, input, button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
+select { max-width: 100%; } button { cursor: pointer; } button:hover { border-color: var(--acc); } button.primary { background: var(--acc); color: #fff; border-color: var(--acc); }
+input[type=number] { width: 70px; } input[type=range] { width: 160px; padding: 0; }
+.axes { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px 14px; font-variant-numeric: tabular-nums; font-size: 12px; }
+.ax { display: grid; grid-template-columns: 26px 1fr 42px; gap: 6px; align-items: center; }
+.bar { height: 8px; background: var(--bar); border-radius: 4px; position: relative; overflow: hidden; }
+.bar i { position: absolute; top: 0; bottom: 0; background: var(--acc); }
+.btns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.b { min-width: 28px; text-align: center; font-size: 11px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); }
+.b.on { background: var(--acc); color: #fff; border-color: var(--acc); }
+.map { font-size: 13px; background: var(--bg); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+.note { min-height: 1.4em; font-weight: 600; }
+.assign button { min-width: 64px; }
+label { display: inline-flex; gap: 6px; align-items: center; }
+</style></head><body><main>
+<header><h1>Game window controls</h1>
+<p class="dim" style="margin:4px 0 0">Wheel and pedals, keyboard keys and graphics for the game window. Changes apply at once.</p>
+<p id="status" class="note"></p></header>
+
+<section id="copySec"><h2>Settings from the old browser view</h2>
+<p class="dim" style="margin:0 0 6px">What you set up when the game played in this browser, copied to the window.</p>
+<div class="row" id="copyRow"></div>
+<div class="row"><button id="copyBtn" class="primary">Copy to the window</button><span id="copyNote" class="dim"></span></div></section>
+
+<section><h2>Graphics</h2>
+<div class="row">
+<label>Antialiasing <select id="gaa"><option value="0">off</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
+<label>Render scale <select id="gscale"><option value="1">1x</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
+<label>Texture filtering <select id="gaf"><option value="0">off</option><option value="1">trilinear</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option><option value="16">16x</option></select></label>
+<label>Volume <input type="range" id="gvol" min="0" max="100"></label></div>
+<div class="row">
+<label>Edge smoothing (FXAA) <select id="gfxaa"><option value="0">off</option><option value="1">on</option></select></label>
+<label>Sharpening <select id="gsharpen"><option value="0">off</option><option value="25">25%</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option></select></label>
+<label>Bloom <select id="gbloom"><option value="0">off</option><option value="15">low</option><option value="30">medium</option><option value="50">high</option></select></label>
+<label>Colour <select id="gcolor"><option value="0">the game's own</option><option value="1">vivid</option><option value="2">film</option></select></label></div></section>
+
+<section><h2>Wheel and pedals</h2>
+<div class="row"><select id="dev"></select><label><input type="checkbox" id="on"> use this device as a wheel</label><button id="forget">Forget its set-up</button></div>
+<div id="live"><div class="axes" id="axes"></div><div class="btns" id="btns"></div></div>
+<div class="map" id="map"></div>
+<p class="note" id="note"></p>
+<div class="row"><button id="cSteer">Set steering</button><button id="cThrottle">Set throttle</button><button id="cBrake">Set brake</button><button id="cHat">Set d-pad (hat)</button><label><input type="checkbox" id="inv"> invert steering</label></div>
+<div class="row"><label>Lock <input type="range" id="lock" min="5" max="100"><span id="lockV"></span></label>
+<label>Dead zone % <input type="number" id="dz" min="0" max="20" step="0.5"></label><label>Curve <input type="number" id="gamma" min="0.5" max="3" step="0.1"></label></div>
+<p class="dim" style="margin:10px 0 4px">Buttons: click one, then press the wheel button for it.</p>
+<div class="row assign" id="assign"></div></section>
+<section><h2>Keyboard and leaderboard button</h2>
+<div class="row"><label>Leaderboard tabs on a controller (like F6) <select id="bbtn"></select></label><button id="bbSet">Press to set</button></div>
+<p class="dim" style="margin:10px 0 4px">Keys: each key (a KeyboardEvent code such as KeyW, ArrowUp, Space) and the pad inputs it presses: <span id="padIn"></span></p>
+<textarea id="keys" spellcheck="false" style="width:100%;height:220px;font:12px ui-monospace,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px"></textarea>
+<div class="row"><button id="keysSave" class="primary">Save keys</button><button id="keysReset">Defaults</button><span id="keysNote" class="dim"></span></div></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const BUTTONS = ["A", "B", "X", "Y", "WHITE", "BLACK", "START", "BACK", "LTHUMB", "RTHUMB", "UP", "DOWN", "LEFT", "RIGHT"];
+const WHEEL_IDS = /wheel|racing|G2[79]|G9[02]\d?|G923|Driving Force|DFGT|Momo|T150|T248|T300|T500|TMX|TX\b|T-GT|Thrustmaster|Fanatec|CSL|ClubSport|Podium|Moza|Simucube|Simagic|Cammus|Hori.*Apex|Steering/i;
+const key = id => id.replace(/\s+/g, " ").trim();
+const vp = id => (id.match(/Vendor: ([0-9a-f]{4}) Product: ([0-9a-f]{4})/i) ?? []).slice(1).join(":").toLowerCase();
+let state = { window: false, pads: [], store: {} }, wheels = {}, capture = null, loaded = false;
+const J = s => { try { return JSON.parse(s ?? "null"); } catch { return null; } };
+const set = async (k, v) => { state.store[k] = v; await fetch(`/window/set?k=${encodeURIComponent(k)}${v == null ? "" : `&v=${encodeURIComponent(v)}`}`); };
+const saveWheels = () => set("nt04.wheels", JSON.stringify(wheels));
+const pads = () => state.pads, dev = () => pads().find(p => key(p.id) === $("dev").value);
+const prof = () => { const p = dev(); if (!p) return null; return wheels[key(p.id)] ??= { on: true, steer: { axis: 0, invert: false, center: 0 }, throttle: null, brake: null, lock: 0.5, deadzone: 0.01, gamma: 1,
+  buttons: p.mapping === "standard" ? { A: 0, B: 1, X: 2, Y: 3, WHITE: 4, BLACK: 5, BACK: 8, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 } : {}, hat: -1 }; };
+const note = t => { $("note").textContent = t; };
+
+// ---- copy from this browser
+const COPY = [["nt04.wheels", "wheel set-ups (matched by device)"], ["nt04.keys", "keyboard keys"], ["nt04.gfx", "graphics"], ["nt04.audio", "volume"], ["nt04.aspect", "picture shape (F3)"], ["nt04.board", "leaderboard options"]];
+for (const [k, label] of COPY) { const has = localStorage.getItem(k) != null; $("copyRow").insertAdjacentHTML("beforeend", `<label class="${has ? "" : "dim"}"><input type="checkbox" data-k="${k}" ${has ? "checked" : "disabled"}> ${label}</label>`); }
+if (!COPY.some(([k]) => localStorage.getItem(k) != null)) $("copySec").style.display = "none";
+$("copyBtn").onclick = async () => {
+  if (!state.window) { $("copyNote").textContent = "Start the game first."; return; }
+  const done = [];
+  for (const el of document.querySelectorAll("#copyRow input:checked")) {
+    const k = el.dataset.k, v = localStorage.getItem(k); if (v == null) continue;
+    if (k === "nt04.wheels") {   // the window names a device its own way: matched by its USB vendor and product
+      const src = J(v) ?? {}, out = { ...wheels }; let n = 0;
+      for (const p of pads()) { const m = Object.entries(src).find(([id]) => vp(id) && vp(id) === vp(p.id)); if (!m) continue;
+        const pr = JSON.parse(JSON.stringify(m[1])); for (const q of [pr.throttle, pr.brake]) if (q?.dev) { const d = pads().find(x => vp(x.id) === vp(q.dev)); if (d) q.dev = key(d.id); }
+        out[key(p.id)] = pr; n++; }
+      wheels = out; await saveWheels(); done.push(`${n} wheel set-up${n === 1 ? "" : "s"}`);
+    } else { await set(k, v); done.push(k.slice(5)); }
+  }
+  $("copyNote").textContent = done.length ? `Copied: ${done.join(", ")}. Check the steering and pedals below: the window may number a device's axes differently.` : "Nothing to copy.";
+  showProfile(); showGfx();
+};
+
+// ---- graphics and volume
+const gfx = () => ({ aa: 0, scale: 1, af: 0, fxaa: 0, sharpen: 0, bloom: 0, color: 0, ...(J(state.store["nt04.gfx"]) ?? {}) });
+function showGfx() { const g = gfx(); $("gaa").value = g.aa; $("gscale").value = g.scale; $("gaf").value = g.af; $("gfxaa").value = g.fxaa; $("gsharpen").value = g.sharpen; $("gbloom").value = g.bloom; $("gcolor").value = g.color; const a = J(state.store["nt04.audio"]) ?? {}; $("gvol").value = Math.round((a.volume ?? 0.7) * 100); }
+for (const [id, k] of [["gaa", "aa"], ["gscale", "scale"], ["gaf", "af"], ["gfxaa", "fxaa"], ["gsharpen", "sharpen"], ["gbloom", "bloom"], ["gcolor", "color"]]) $(id).onchange = e => set("nt04.gfx", JSON.stringify({ ...gfx(), [k]: +e.target.value }));
+$("gvol").onchange = e => set("nt04.audio", JSON.stringify({ ...(J(state.store["nt04.audio"]) ?? {}), volume: +e.target.value / 100 }));
+
+// ---- wheel set-up (the same profile the game page keeps: play-client.js wheelProfiles)
+function refreshList() {
+  const ids = pads().map(p => key(p.id)), sel = $("dev"), had = sel.value;
+  if (ids.join("|") === [...sel.options].map(o => o.value).join("|")) return;
+  sel.innerHTML = ids.map(id => `<option value="${id.replace(/"/g, "&quot;")}">${id.slice(0, 80).replace(/</g, "&lt;")}${WHEEL_IDS.test(id) ? " (wheel?)" : ""}</option>`).join("") || "<option value=''>no controller found by the window</option>";
+  sel.value = ids.includes(had) ? had : ids.find(id => WHEEL_IDS.test(id)) ?? ids[0] ?? ""; showProfile();
+}
+function showProfile() {
+  const p = dev(), w = p && wheels[key(p.id)];
+  $("on").checked = !!(w && w.on !== false && w.steer); $("inv").checked = !!w?.steer?.invert;
+  $("lock").value = Math.round((w?.lock ?? 0.5) * 100); $("lockV").textContent = $("lock").value + "%"; $("dz").value = +((w?.deadzone ?? 0.01) * 100).toFixed(1); $("gamma").value = w?.gamma ?? 1;
+  const f = q => q && q.axis >= 0 ? `${q.dev ? "[other device] " : ""}axis ${q.axis} (rest ${q.rest.toFixed(2)}, full ${q.full.toFixed(2)})` : "not set";
+  $("map").innerHTML = w ? `<b>Steering</b> axis ${w.steer.axis}${w.steer.invert ? " (inverted)" : ""} · <b>Throttle</b> ${f(w.throttle)} · <b>Brake</b> ${f(w.brake)} · <b>D-pad</b> ${w.hat >= 0 ? "hat axis " + w.hat : "buttons"}<br><b>Buttons</b> ${BUTTONS.filter(b => w.buttons?.[b] >= 0).map(b => `${b}=${w.buttons[b]}`).join(", ") || "none"}` : "<span class='dim'>Not set up: the game treats it as a gamepad.</span>";
+}
+$("dev").onchange = showProfile;
+$("on").onchange = e => { const w = prof(); if (w) { w.on = e.target.checked; saveWheels(); showProfile(); } };
+$("inv").onchange = e => { const w = prof(); if (w) { w.steer.invert = e.target.checked; saveWheels(); showProfile(); } };
+$("lock").oninput = e => { $("lockV").textContent = e.target.value + "%"; }; $("lock").onchange = e => { const w = prof(); if (w) { w.lock = +e.target.value / 100; saveWheels(); } };
+$("dz").onchange = e => { const w = prof(); if (w) { w.deadzone = Math.max(0, Math.min(0.2, (+e.target.value || 0) / 100)); saveWheels(); } };
+$("gamma").onchange = e => { const w = prof(); if (w) { w.gamma = Math.max(0.5, Math.min(3, +e.target.value || 1)); saveWheels(); } };
+$("forget").onclick = () => { const p = dev(); if (p) { delete wheels[key(p.id)]; saveWheels(); showProfile(); note("Forgotten."); } };
+const start = (what, text) => { const p = dev(); if (!p) { note("No device: connect it and press a button on it."); return; }
+  const devs = what === "throttle" || what === "brake" ? pads() : [p];
+  capture = { what, t: performance.now(), devs: devs.map(d => key(d.id)), min: devs.map(d => [...d.axes]), max: devs.map(d => [...d.axes]), base: devs.map(d => [...d.axes]), held: p.buttons.slice() }; note(text); };
+$("cSteer").onclick = () => start("steer", "Steering: turn the wheel all the way left, then all the way right, then let it centre (5 s).");
+$("cThrottle").onclick = () => start("throttle", "Throttle: press it all the way down and release it (4 s).");
+$("cBrake").onclick = () => start("brake", "Brake: press it all the way down and release it (4 s).");
+$("cHat").onclick = () => start("hat", "D-pad: press up on the d-pad (or hat) and hold it.");
+for (const b of BUTTONS) { const el = document.createElement("button"); el.textContent = b;
+  el.onclick = () => { const p = dev(); if (!p) return; capture = { what: "button", name: b, t: performance.now(), held: p.buttons.slice() }; note(`${b}: press the wheel button for it.`); };
+  $("assign").appendChild(el); }
+function runCapture() {
+  const p = dev(); if (!capture || !p) return; const el = performance.now() - capture.t, w = prof();
+  if (capture.what === "button") {
+    const i = p.buttons.findIndex((x, k) => x && !capture.held[k]);
+    if (i >= 0) { w.buttons[capture.name] = i; saveWheels(); note(`${capture.name} = button ${i}.`); capture = null; showProfile(); }
+    else if (el > 8000) { note("No button pressed."); capture = null; }
+    return;
+  }
+  let bd = 0, best = 0, bestR = -1;
+  capture.devs.forEach((k, d) => { const g = pads().find(x => key(x.id) === k); if (!g) return;
+    g.axes.forEach((v, i) => { capture.min[d][i] = Math.min(capture.min[d][i] ?? v, v); capture.max[d][i] = Math.max(capture.max[d][i] ?? v, v);
+      const r = capture.max[d][i] - capture.min[d][i]; if (r > bestR) { bestR = r; bd = d; best = i; } }); });
+  if (capture.what === "hat") {
+    const base = capture.base[0], i = p.axes.findIndex((v, k) => Math.abs(v - base[k]) > 0.3 && Math.abs(v + 1) < 0.1);
+    if (i >= 0) { w.hat = i; saveWheels(); note(`D-pad = hat axis ${i}.`); capture = null; showProfile(); }
+    else if (el > 6000) { w.hat = -1; saveWheels(); note("No hat axis moved: set the d-pad with the UP / DOWN / LEFT / RIGHT buttons below."); capture = null; showProfile(); }
+    return;
+  }
+  if (el < (capture.what === "steer" ? 5000 : 4000)) return;
+  if (bestR < 0.5) note("Nothing moved far enough - try again.");
+  else if (capture.what === "steer") { const v = p.axes[best]; w.steer = { axis: best, invert: w.steer?.invert ?? false, center: Math.abs(v) < 0.15 ? v : 0 }; w.on = true;
+    note(`Steering = axis ${best}. In the game, turning left should steer left (tick "invert steering" if not).`); }
+  else { const rest = capture.base[bd][best], cmax = capture.max[bd][best], cmin = capture.min[bd][best], full = Math.abs(cmax - rest) > Math.abs(cmin - rest) ? cmax : cmin, cdev = capture.devs[bd];
+    w[capture.what] = { axis: best, rest, full, ...(cdev !== key(p.id) ? { dev: cdev } : {}) };
+    note(`${capture.what === "throttle" ? "Throttle" : "Brake"} = axis ${best} (rest ${rest.toFixed(2)}, pressed ${full.toFixed(2)}).`); }
+  saveWheels(); capture = null; showProfile();
+}
+function showLive() {
+  const p = dev(); if (!p) { $("axes").innerHTML = ""; $("btns").innerHTML = ""; return; }
+  $("axes").innerHTML = p.axes.map((v, i) => { const x = Math.abs(v) > 1.1 ? 0 : Math.max(-1, Math.min(1, v));   /* (a hat at rest reads 3.29) */ return `<div class="ax"><span class="dim">a${i}</span><div class="bar"><i style="left:${x < 0 ? 50 + x * 50 : 50}%;width:${Math.abs(x) * 50}%"></i></div><span>${v.toFixed(2)}</span></div>`; }).join("");
+  $("btns").innerHTML = p.buttons.map((b, i) => `<span class="b ${b ? "on" : ""}">${i}</span>`).join("");
+}
+// ---- keyboard keys and the leaderboard button (the defaults and pad input names from the game's own page code)
+let DEFAULT_KEYS = {}, PAD_INPUTS = [];
+fetch("/play-client.js").then(r => r.text()).then(src => {
+  const grab = (name, open, close) => { const i = src.indexOf(`const ${name} = `); if (i < 0) return null; let d = 0, j = src.indexOf(open, i);
+    for (let k = j; k < src.length; k++) { if (src[k] === open) d++; else if (src[k] === close && !--d) return src.slice(j, k + 1); } return null; };
+  try { DEFAULT_KEYS = new Function(`return ${grab("DEFAULT_KEYS", "{", "}")}`)(); } catch {}
+  try { PAD_INPUTS = new Function(`return ${grab("CONTROLS", "[", "]")}`)(); } catch {}
+  $("padIn").textContent = PAD_INPUTS.join(" "); if (loaded) showKeys();
+}).catch(() => {});
+function showKeys() { $("keys").value = JSON.stringify(J(state.store["nt04.keys"]) ?? DEFAULT_KEYS, null, 1); }
+$("keysSave").onclick = async () => { try { const m = JSON.parse($("keys").value); await set("nt04.keys", JSON.stringify(m)); $("keysNote").textContent = "Saved."; $("keys").style.outline = ""; }
+  catch { $("keys").style.outline = "2px solid #c33"; $("keysNote").textContent = "Not valid: check the commas and quotes."; } };
+$("keysReset").onclick = async () => { await set("nt04.keys", null); $("keys").value = JSON.stringify(DEFAULT_KEYS, null, 1); $("keysNote").textContent = "Back to the defaults."; };
+const BB = { "-1": "none", 11: "R3 (right stick click)", 10: "L3 (left stick click)", 8: "Back / View", 4: "LB", 5: "RB", 3: "Y", 2: "X", 12: "D-pad up", 13: "D-pad down", 14: "D-pad left", 15: "D-pad right" };
+function showBB() { const cur = state.store["nt04.boardButton"] != null ? +state.store["nt04.boardButton"] : 11, o = { ...BB }; if (!(cur in o)) o[cur] = `button ${cur}`;
+  $("bbtn").innerHTML = Object.entries(o).sort((a, b) => (a[0] === "-1") - (b[0] === "-1")).map(([v, n]) => `<option value="${v}"${+v === cur ? " selected" : ""}>${n}</option>`).join(""); }
+$("bbtn").onchange = async e => { await set("nt04.boardButton", String(+e.target.value)); showBB(); };
+let bbWait = null;
+$("bbSet").onclick = () => { $("bbSet").textContent = "Press a button…"; bbWait = { t: performance.now(), was: new Map(pads().map(p => [p.id, p.buttons.slice()])) }; };
+function runBB() { if (!bbWait) return;
+  for (const p of pads()) { const was = bbWait.was.get(p.id) ?? [], i = p.buttons.findIndex((b, k) => b && !was[k]); if (i >= 0) { bbWait = null; $("bbSet").textContent = "Press to set"; set("nt04.boardButton", String(i)).then(showBB); return; } }
+  if (performance.now() - bbWait.t > 8000) { bbWait = null; $("bbSet").textContent = "Press to set"; } }
+async function tick() {
+  try { const r = await fetch("/window/state", { cache: "no-store" }); state = await r.json(); state.pads ??= []; state.store ??= {}; } catch { state = { window: false, pads: [], store: {} }; }
+  $("status").innerHTML = state.window ? `<span class="ok">Game window running</span> <span class="dim">· ${state.pads.length} device${state.pads.length === 1 ? "" : "s"} found</span>` : `<span class="warn">The game isn't running.</span> <span class="dim">Start it from the launcher.</span>`;
+  if (state.window && state.ready && !loaded) { loaded = true; wheels = J(state.store["nt04.wheels"]) ?? {}; showGfx(); showKeys(); showBB(); }
+  refreshList(); showLive(); runCapture(); runBB();
+  setTimeout(tick, 50);
+}
+tick();
+</script></body></html>

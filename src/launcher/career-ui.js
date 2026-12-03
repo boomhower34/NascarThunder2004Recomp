@@ -68,7 +68,7 @@
       ["rookies.ratingMax", "… to", "", 20, 100],
       ["rookies.ageMin", "Prospect age from", "", 15, 40],
       ["rookies.ageMax", "… to", "", 15, 45] ] },
-    { title: "Driver ratings change with age", text: "In the game ratings never change. On: after each season young drivers improve toward a potential of their own (the same in every career), drivers in their prime stay about where they are, and older drivers slowly lose speed and durability (car control and defense hold up longer: experience). Track skills follow. The changes are kept in your career save. Every driver's old and new ratings are in the Silly season report (button below).", fields: [
+    { title: "Driver ratings change with age", text: "In the game ratings never change. On: after each season young drivers improve toward a potential of their own (the same in every career), drivers in their prime stay about where they are, and older drivers slowly lose speed and durability (car control and defense hold up longer: experience). Track skills follow. The changes are kept in your career save. Every driver's old and new ratings are in the silly season report on the Career stats tab.", fields: [
       ["progression.enabled", "Ratings change", ""],
       ["progression.growUntil", "Young drivers improve until age", "", 16, 45],
       ["progression.declineFrom", "Decline starts at age", "a little faster every year after", 20, 60],
@@ -85,8 +85,8 @@
   let D = null;
 
   root.innerHTML = `<div id="cGroups"></div>
-  <div class="card"><div class="row"><button class="btn primary" id="cSave">Save</button><button class="btn" id="cReset">Back to the defaults</button><a class="btn" href="/silly-season" target="_blank">Silly season report</a><span class="pill" id="cState"></span></div>
-    <p class="hint">Applies from the next season end of any career (also careers saved before). Restart the game after saving. <b>Silly season report</b> shows each off-season's moves, team prestige (last year → now) and driver rating changes, for the active preset's careers (also with the game stopped).</p></div>
+  <div class="card"><div class="row"><button class="btn primary" id="cSave">Save</button><button class="btn" id="cReset">Back to the defaults</button><span class="pill" id="cState"></span></div>
+    <p class="hint">Applies from the next season end of any career (also careers saved before). Restart the game after saving. The <b>Career stats</b> tab shows the drivers' ratings and stats and each off-season's report.</p></div>
   <div class="card" id="cPool"><h2>The game's rookie pool</h2>
     <p class="hint" style="margin-top:0">The game's own fill-in drivers, from which a career's silly season picks its rookies (with the game's own rules or the settings above). Untick a driver to keep him out of careers: he is never given a ride, but still races in quick races and seasons as before. Drivers already promoted in a saved career keep their ride. The pool also holds the game's tutorial cars (\"SZ\") and an EA SPORTS promo car. Your own rookies are in the Rookies tab.</p>
     <div class="row"><button class="btn" id="pAll">Tick all</button><button class="btn" id="pJunk">Untick the tutorial and promo cars</button><button class="btn primary" id="pSave">Save</button><span class="pill" id="pState"></span></div>

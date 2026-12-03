@@ -719,7 +719,26 @@ export function installSillySeason(game, opts = {}) {
   const o = options({ ...opts, teamPrestige: { ...tp, ...(opts.teamPrestige ?? {}) } }), m = game.mem;
   for (const x of game.config?.sponsors ?? []) sponsorNames.set(x.id, x.name);
   game.sillySeason = null; game.state.sillySeason ??= [];
-  if (!o.enabled) return o;
+  if (!o.enabled) {
+    // the game's own silly season (the Career tab's settings off): it runs as it is, and what it changed is recorded
+    // for the report page (the same history as ours)
+    game.hooks.set(0xb0260, c => {
+      const before = offSeasonSnapshot(game.db);
+      c.passThrough = 0xb0260; const r = game.nested(0xb0260, []);
+      try {
+        const g = game.db.tables.get("GINF")?.rows[0];
+        if (g?.GMOD === 2) {
+          const report = { year: g.YEAR ?? 0, time: new Date().toISOString(), source: "game", events: offSeasonChanges(game.db, before), contracts: null, prestige: null, progression: null, options: { contracts: false, progression: false } };
+          game.sillySeason = report; game.state.sillySeason.push(report);
+          game.log(`silly season ${report.year} (the game's): ${report.events.join("; ") || "no changes"}`);
+          if (game.saveDir) { try { mkdirSync(game.saveDir, { recursive: true }); appendFileSync(join(game.saveDir, "silly-season.log"), formatReport(report) + "\n"); } catch {} saveReport(game.saveDir, report); }
+          game.onSillySeason?.(report);
+        }
+      } catch (e) { game.log(`silly season record: ${e.message}`); }
+      return r;
+    });
+    return o;
+  }
   const rand = n => (n > 0 ? (game.nested(0x14a10, [], { eax: n }) >>> 0) % n : 0);
   let oldCar = new Map();
   // the off-season routine itself
@@ -756,6 +775,36 @@ export function installSillySeason(game, opts = {}) {
     });
   }
   return o;
+}
+
+// ------------------------------------------------------------------------------------------------ the game's own
+// What the game's routine 0xB0260 can change (see the top of this file): drivers retired (DSTT 1, RETY year; a DDRV
+// twin record DSTT 1 RETY 0), cars parked (CCRC 0) and cars given another driver. Taken before it runs and compared
+// after, as the same kind of lines as ours.
+function offSeasonSnapshot(db) {
+  return { drv: new Map((db.tables.get("DRVR")?.rows ?? []).map(d => [d.DRID, { DSTT: d.DSTT, RETY: d.RETY }])),
+    cars: new Map((db.tables.get("CARS")?.rows ?? []).map(c => [c.CRID, { DRID: c.DRID, CCRC: c.CCRC, CTYP: c.CTYP }])) };
+}
+function offSeasonChanges(db, before) {
+  const T = n => db.tables.get(n)?.rows ?? [], str = v => String(v ?? "").trim();
+  const name = id => { const d = T("DRVR").find(r => r.DRID === id); return d ? `${str(d.FNAM)} ${str(d.LNAM)}`.trim() : `driver ${id}`; };
+  const team = c => str(T("TEAM").find(t => t.TMID === c?.TMID)?.TMNM);
+  const ride = c => [`#${str(c.CNMD ?? c.CNUM)}`, team(c)].filter(Boolean).join(" ") + (c.CTYP === 3 ? " (Busch)" : "");
+  const out = [], retired = new Set();
+  for (const d of T("DRVR")) { const b = before.drv.get(d.DRID);
+    if (b && b.DSTT !== 1 && d.DSTT === 1 && d.RETY) { retired.add(d.DRID);
+      const n = T("DRST").filter(r => r.DRID === d.DRID).length, t = T("DRST").filter(r => r.DRID === d.DRID && r.CWIN === 1).length;
+      out.push(t ? `${name(d.DRID)} retires, a ${t}-time champion` : n ? `${name(d.DRID)} retires after ${n} season${n === 1 ? "" : "s"}` : `${name(d.DRID)} retires`); } }
+  // where a driver drove before (to say where he came from)
+  const was = new Map(); for (const [crid, c] of before.cars) if (c.DRID >= 0 && c.CCRC === 1) was.set(c.DRID, c.CTYP);
+  for (const c of T("CARS")) { const b = before.cars.get(c.CRID); if (!b || ![1, 2, 3].includes(b.CTYP)) continue;
+    if (b.CCRC === 1 && c.CCRC !== 1) {
+      const moved = b.DRID >= 0 && T("CARS").some(x => x.DRID === b.DRID && x.CCRC === 1 && x.CRID !== c.CRID);
+      out.push(`${team(c) || "A team"} shuts down the #${str(c.CNMD ?? c.CNUM)}${c.CTYP === 3 ? " (Busch)" : ""}${b.DRID < 0 || retired.has(b.DRID) ? "" : moved ? ` after ${name(b.DRID)} moved up` : ` (${name(b.DRID)} is out of a ride)`}`); continue; }
+    if (c.CCRC === 1 && c.DRID >= 0 && c.DRID !== b.DRID) {
+      const from = was.get(c.DRID), who = name(c.DRID), old = b.DRID >= 0 ? `, replacing ${name(b.DRID)}` : "";
+      out.push(from === 3 && c.CTYP !== 3 ? `${who} moves up from Busch to the ${ride(c)}${old}` : from === 4 || from === undefined ? `Rookie ${who} gets the ${ride(c)}${old}` : `${who} takes over the ${ride(c)}${old}`); } }
+  return out;
 }
 
 export function formatReport(r) {

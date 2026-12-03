@@ -192,6 +192,8 @@ def main():
     ap.add_argument("--fp16", action="store_true", help="half precision on CUDA (faster, less memory)")
     ap.add_argument("--device", help="cuda / cpu (default: cuda when available)")
     ap.add_argument("--overwrite", action="store_true", help="replace existing outputs")
+    ap.add_argument("--dumped", help="also upscale a folder of collected 3D textures (exports/game: the game's 'collect' option) "
+                                     "into <out>/game, keeping their names (the renderer finds them by name)")
     args = ap.parse_args()
 
     def find(name):                     # as given, or in a models folder beside this script
@@ -206,6 +208,8 @@ def main():
     done = skipped = 0
     bundles = []
     for b in args.bundles:                # 'ui': all UIS_*.DAT except the screens (UIS_ALL) and the video bundles
+        if b.lower() == "none":           # (only --dumped)
+            continue
         if b.lower() == "ui":
             bundles += sorted(p.stem.lower() for p in Path(args.data).glob("UIS_*.DAT")
                               if p.stem.upper() not in ("UIS_ALL", "UIS_VIDE", "UIS_FMVS") and not p.stem.upper().startswith("UIS_CVD"))
@@ -241,6 +245,25 @@ def main():
             upscale(img, up, args.scale, pre, args.soften).save(dest)
             done += 1
             print(f"{bundle} {i:3d}  {w}x{h} -> {round(w * args.scale)}x{round(h * args.scale)}  {dest}")
+    if args.dumped:                       # collected 3D textures: <key>.png -> <out>/game/<key>.png
+        src = Path(args.dumped)
+        files = sorted(src.glob("*.png")) if src.is_dir() else []
+        dest_dir = Path(args.out) / "game"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        print(f"[3D] {len(files)} collected textures in {src}", flush=True)
+        for k, f in enumerate(files):
+            dest = dest_dir / f.name
+            if dest.exists() and not args.overwrite:
+                skipped += 1
+                continue
+            img = Image.open(f).convert("RGBA")
+            if is_blank(img):
+                skipped += 1
+                continue
+            w, h = img.size
+            upscale(img, up, args.scale, pre, args.soften).save(dest)
+            done += 1
+            print(f"3D {k + 1}/{len(files)}  {w}x{h} -> {round(w * args.scale)}x{round(h * args.scale)}  {dest}", flush=True)
     print(f"done: {done} written, {skipped} skipped ({up.name}). Restart the game server to see them.")
 
 

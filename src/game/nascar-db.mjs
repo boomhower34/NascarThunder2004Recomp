@@ -211,6 +211,7 @@ function tokenize(q, reversed) {
     if (/\s/.test(c)) { i++; continue; }
     if (c === "'") {
       const j = q.indexOf("'", i + 1);
+      if (j < 0) throw new Error("unterminated name in query");   // (a damaged query text looped here for ever)
       let name = q.slice(i + 1, j);
       if (reversed) name = [...name].reverse().join("");
       toks.push({ t: "name", v: name }); i = j + 1; continue;

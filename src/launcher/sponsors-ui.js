@@ -71,7 +71,12 @@
           <p class="hint">A uniform sheet like the Roster tab's. Pit crews show on screen for the car you drive.</p>
           <img id="ci" alt="" style="width:160px;height:160px;object-fit:contain;background:#0003;border-radius:6px;display:block">
           <div class="row"><button class="btn" id="cp">Choose…</button><button class="btn danger" id="cx">Remove</button><input type="file" id="cf" accept="image/*" hidden></div>
-          <a class="hint" href="/api/roster/base?kind=crew&n=${D.cars.find(c => c.class <= 2)?.crid}" download="crew_template.png">Stock uniform sheet (layout guide)</a></div></div>
+          <a class="hint" href="/api/roster/base?kind=crew&n=${D.cars.find(c => c.class <= 2)?.crid}" download="crew_template.png">Stock uniform sheet (layout guide)</a>
+          <h3>Pit box crew and tool cart (optional)</h3>
+          <p class="hint">The 2 : 1 sheet with the crew standing at the pit wall and the tool cart, like the Roster tab's (768 × 384 is the game's at 3×). Shown at the pit stall of every car wearing this scheme.</p>
+          <img id="bi" alt="" style="width:240px;height:120px;object-fit:contain;background:#0003;border-radius:6px;display:block">
+          <div class="row"><button class="btn" id="bp">Choose…</button><button class="btn danger" id="bx">Remove</button><input type="file" id="bf" accept="image/*" hidden></div>
+          <a class="hint" href="/api/roster/base?kind=pitBox&n=0" download="pitbox_template.png">The game's pit box sheet (template)</a></div></div>
       <div class="row" style="margin-top:14px"><button class="btn primary" id="eSave">${fresh ? "Add paint scheme" : "Save"}</button>${fresh ? "" : `<button class="btn danger" id="eDel">Remove</button>`}<button class="btn" id="eClose">Close</button><span class="pill" id="eState"></span></div>`;
     for (const m of [0, 1, 2, 3]) {
       $(`#pi_${m}`, e).src = cur.files.paints[m] ? `/api/sponsors/image?id=${cur.id}&kind=paint&make=${m}&t=${Date.now()}` : "";
@@ -84,6 +89,10 @@
     $("#cp", e).onclick = () => $("#cf", e).click();
     $("#cf", e).onchange = ev => { const f = ev.target.files[0]; if (!f) return; pending.crew = f; $("#ci", e).src = URL.createObjectURL(f); };
     $("#cx", e).onclick = () => { pending.crew = "delete"; $("#ci", e).src = ""; };
+    $("#bi", e).src = cur.files.pitBox ? `/api/sponsors/image?id=${cur.id}&kind=pitBox&t=${Date.now()}` : "";
+    $("#bp", e).onclick = () => $("#bf", e).click();
+    $("#bf", e).onchange = ev => { const f = ev.target.files[0]; if (!f) return; ev.target.value = ""; pending.pitBox = f; $("#bi", e).src = URL.createObjectURL(f); };
+    $("#bx", e).onclick = () => { pending.pitBox = "delete"; $("#bi", e).src = ""; };
     e.querySelectorAll("#eFont,#eFill,#eOut,#eO2on,#eO2,#eNum").forEach(i => i.addEventListener("input", preview));
     $("#eMake", e).onchange = () => { make = +$("#eMake", e).value; sel = -1; drawSpots(); preview(); };
     $("#eRot", e).onclick = () => { if (sel < 0) return; own(); cur.spots[make][sel].rot = (cur.spots[make][sel].rot + 90) % 360; drawSpots(); preview(); };
@@ -135,6 +144,7 @@
     const put = async (q, f) => { const r = await fetch(`/api/sponsors/image?id=${saved.id}&${q}`, { method: "PUT", headers: { "content-type": "image/png" }, body: await toPng(f) }); if (!r.ok) throw new Error((await r.json()).error); };
     for (const m of [0, 1, 2, 3]) { const f = pending["p" + m]; if (f instanceof File) await put(`kind=paint&make=${m}&layout=${out.makes[m].layout}`, f); else if (f === "delete") await fetch(`/api/sponsors/image?id=${saved.id}&kind=paint&make=${m}`, { method: "DELETE" }); }
     if (pending.crew instanceof File) await put("kind=crew", pending.crew); else if (pending.crew === "delete") await fetch(`/api/sponsors/image?id=${saved.id}&kind=crew`, { method: "DELETE" });
+    if (pending.pitBox instanceof File) await put("kind=pitBox", pending.pitBox); else if (pending.pitBox === "delete") await fetch(`/api/sponsors/image?id=${saved.id}&kind=pitBox`, { method: "DELETE" });
     await load(saved.id); st("saved — restart the game to use it", "ok");
   }
   // any picture -> PNG at its own size (square paints stay square; the server rearranges a modder template)

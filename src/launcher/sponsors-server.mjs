@@ -5,6 +5,7 @@
 //                 spots: { "<CMDL>": [ { name, x, y, w, h, rot } ] }, colors: { primary, secondary }, crew, startOn }] }
 //   roster/sponsors/<id>/paint_<make>.src.png  the picture as given     paint_<make>.png  in this game's layout
 //   roster/sponsors/<id>/crew.png              pit crew uniform sheet (crew-tex.mjs)
+//   roster/sponsors/<id>/pitbox.png            pit box sheet: the crew at the pit wall and the tool cart (the game's PITBOX, 2 : 1)
 //
 // API (JSON unless noted):
 //   GET  /api/sponsors                               { schemes, fonts, defaults (number spots by make), makes, cars }
@@ -51,20 +52,20 @@ export function cleanScheme(input, old, taken) {
     makes: Object.fromEntries(Object.entries(old?.makes ?? {}).map(([m, v]) => [m, { layout: LAYOUTS[input.makes?.[m]?.layout] ? input.makes[m].layout : v.layout ?? "game" }])),
     style: { font: int(input.style?.font, 0, 14, 2), fill: col(input.style?.fill, "#ffffff"), outline: col(input.style?.outline, "#000000"), outline2: input.style?.outline2 ? col(input.style.outline2, null) : null },
     spots, colors: { primary: col(input.colors?.primary, "#c00000"), secondary: col(input.colors?.secondary, "#ffffff") },
-    crew: !!old?.crew, startOn: Number.isInteger(+input.startOn) && +input.startOn >= 0 && input.startOn !== "" && input.startOn !== null ? +input.startOn : null,
+    crew: !!old?.crew, pitBox: !!old?.pitBox, startOn: Number.isInteger(+input.startOn) && +input.startOn >= 0 && input.startOn !== "" && input.startOn !== null ? +input.startOn : null,
   };
 }
 
 export function createSponsors({ here, data, user = here }) {   // (user: the preset's folder, launcher.mjs)
   const root = join(user, "roster"), file = join(root, "sponsors.json"), dirOf = id => join(root, "sponsors", String(id));
-  const paintFile = (id, m) => join(dirOf(id), `paint_${m}.png`), srcOf = f => f.replace(/\.png$/, ".src.png"), crewFile = id => join(dirOf(id), "crew.png");
+  const paintFile = (id, m) => join(dirOf(id), `paint_${m}.png`), srcOf = f => f.replace(/\.png$/, ".src.png"), crewFile = id => join(dirOf(id), "crew.png"), pitBoxFile = id => join(dirOf(id), "pitbox.png");
   let db = null, fonts = null; const terfs = new Map();
   const base = () => db ??= openDatabases(["NASCAR.DB", "GMODEDB.DAT"].map(f => join(data, f)).filter(existsSync));
   const terf = name => { if (!terfs.has(name)) terfs.set(name, parseTerf(readFileSync(join(data, name)))); return terfs.get(name); };
   const font = () => fonts ??= loadFonts(terf("CARPARTS.DAT"), decodeMMAP);
   const load = () => { try { const r = JSON.parse(readFileSync(file, "utf8")); return { schemes: Array.isArray(r.schemes) ? r.schemes : [], brands: Array.isArray(r.brands) ? r.brands : [] }; } catch { return { schemes: [], brands: [] }; } };
   const save = r => { mkdirSync(root, { recursive: true }); writeFileSync(file + ".tmp", JSON.stringify(r, null, 2)); renameSync(file + ".tmp", file); };
-  const withFiles = x => ({ ...x, files: { paints: Object.fromEntries([0, 1, 2, 3].map(m => [m, existsSync(paintFile(x.id, m))])), crew: existsSync(crewFile(x.id)) } });
+  const withFiles = x => ({ ...x, files: { paints: Object.fromEntries([0, 1, 2, 3].map(m => [m, existsSync(paintFile(x.id, m))])), crew: existsSync(crewFile(x.id)), pitBox: existsSync(pitBoxFile(x.id)) } });
   const cars = () => {
     const T = n => base().tables.get(n)?.rows ?? [], drv = new Map(T("DRVR").map(r => [r.DRID, r])), teams = new Map(T("TEAM").map(r => [r.TMID, r.TMNM]));
     return T("CARS").filter(c => [1, 2, 3, 4].includes(c.CTYP) && c.DRID >= 0 && drv.has(c.DRID)).map(c => ({ crid: c.CRID, number: String(c.CNMD ?? c.CNUM).trim(), make: c.CMDL, class: c.CTYP,
@@ -151,16 +152,17 @@ export function createSponsors({ here, data, user = here }) {   // (user: the pr
     }
     if (p === "/api/sponsors/image") {
       const x = find(q("id")), kind = q("kind"), m = Number(q("make"));
-      if (!["paint", "crew"].includes(kind) || (kind === "paint" && ![0, 1, 2, 3].includes(m))) throw new Error("bad picture kind");
-      const f = kind === "paint" ? paintFile(x.id, m) : crewFile(x.id);
+      if (!["paint", "crew", "pitBox"].includes(kind) || (kind === "paint" && ![0, 1, 2, 3].includes(m))) throw new Error("bad picture kind");
+      const f = kind === "paint" ? paintFile(x.id, m) : kind === "pitBox" ? pitBoxFile(x.id) : crewFile(x.id);
       if (req.method === "GET") { if (!existsSync(f)) { json(res, 404, { error: "none" }); return true; } res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" }); res.end(readFileSync(f)); return true; }
       if (req.method === "DELETE") { rmSync(f, { force: true }); rmSync(srcOf(f), { force: true });
-        if (kind === "paint") delete x.makes[m]; else x.crew = false; save(lib); json(res, 200, { ok: true }); return true; }
+        if (kind === "paint") delete x.makes[m]; else if (kind === "pitBox") x.pitBox = false; else x.crew = false; save(lib); json(res, 200, { ok: true }); return true; }
       if (req.method === "PUT") {
         const chunks = []; let n = 0; for await (const c of req) { n += c.length; if (n > 24e6) throw new Error("picture too large"); chunks.push(c); }
         const buf = Buffer.concat(chunks), img = decodePNG(buf); if (img.width > 4096 || img.height > 4096) throw new Error("picture too large (4096 px at most)");
         mkdirSync(dirOf(x.id), { recursive: true });
         if (kind === "crew") { writeFileSync(f, buf); x.crew = true; }
+        else if (kind === "pitBox") { if (Math.abs(img.width / img.height - 2) > 0.05) throw new Error("the pit box sheet must be 2 : 1 (like 768 x 384)"); writeFileSync(f, buf); x.pitBox = true; }
         else { const layout = LAYOUTS[q("layout")] ? q("layout") : "game"; writeFileSync(srcOf(f), buf); x.makes[m] = { layout }; derive(x.id, m, layout); }
         save(lib); json(res, 200, { ok: true, width: img.width, height: img.height }); return true;
       }

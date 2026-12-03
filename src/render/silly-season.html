@@ -30,7 +30,13 @@ td.l, th.l { text-align: left; }
 .bar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 5px; background: var(--acc); }
 .bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--dim); }
 .empty { color: var(--dim); font-style: italic; }
-</style></head>
+
+/* embedded in the launcher's Career stats tab (?embed): the launcher's colours, no page title */
+:root[data-embed] { --bg: #161b22; --card: #1b212a; --ink: #e6e8eb; --dim: #8b949e; --line: #262d36; --acc: #e8b923; --bar: #2a313b; --hi: #3a3420; --on: #222a33; --up: #3fb950; --down: #f85149; }
+:root[data-embed] main { padding: 0 0 24px; max-width: none; } :root[data-embed] h1 { display: none; }
+</style>
+<script>if (/[?&]embed\b/.test(location.search)) document.documentElement.dataset.embed = "";</script>
+</head>
 <body><main>
 <header><h1>Silly Season</h1><select id="pick" aria-label="Off-season"></select><span id="meta" class="dim"></span></header>
 <div id="out"><p class="empty">Loading…</p></div>
@@ -57,8 +63,8 @@ async function load() {
 function show(i) {
   R = reports[i] ?? null;
   const out = document.getElementById("out");
-  if (!R) { out.innerHTML = `<section><p class="empty">No silly season yet. It runs at the end of a career season with the silly season turned on in the launcher's Career tab.</p></section>`; return; }
-  document.getElementById("meta").textContent = R.contracts ? `Contracts: ${R.contracts.resigned} re-signed, ${R.contracts.signed} new, ${R.contracts.released} free agents` : "";
+  if (!R) { out.innerHTML = `<section><p class="empty">No silly season yet. One is recorded at the end of each career season.</p></section>`; return; }
+  document.getElementById("meta").textContent = R.source === "game" ? "The game's own silly season (the Career tab's settings were off)" : R.contracts ? `Contracts: ${R.contracts.resigned} re-signed, ${R.contracts.signed} new, ${R.contracts.released} free agents` : "";
   out.innerHTML = `
   <section><h2>Moves</h2>${R.events?.length ? `<ul class="moves">${R.events.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : `<p class="empty">No changes.</p>`}</section>
   <section id="teams"></section>

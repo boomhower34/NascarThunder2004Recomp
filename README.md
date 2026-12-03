@@ -1,7 +1,7 @@
 # NT04 Recomp
 
 A static recompilation of **EA SPORTS NASCAR Thunder 2004** (original Xbox) that runs the game on Windows, macOS and
-Linux through Node.js and your web browser, with a launcher for setting up rosters, teams, sponsors, tracks, schedules
+Linux through Node.js in a window of its own (OpenGL, through SDL2), with a browser launcher for setting up rosters, teams, sponsors, tracks, schedules
 and careers.
 
 > **You need your own copy of the game.** This repository contains no game files and none of the game's code. The
@@ -15,10 +15,11 @@ NASCAR or Microsoft.
 
 1. Download the package for your system from [Releases](../../releases) and extract it anywhere.
    Node.js and the C compiler are included: nothing to install.
-2. Start **Launch.bat** (Windows), **Launch.command** (macOS) or **launch.sh** (Linux). The launcher opens in your browser.
+2. Start **Launch.bat** (Windows), **Launch.command** (macOS) or **launch.sh** (Linux). The launcher opens in a window of its own (Chrome or Edge in app mode; your default browser if neither is installed).
 3. **Setup tab → Game files:** paste the path of your disc image and press **Extract**.
 4. **Setup tab → Game code:** press **Build game code** (5–15 minutes, once).
-5. **Play tab → Start game.**
+5. **Play tab → Start game.** The game opens in its own window (F11 or Alt+Enter: full screen). Wheels, keys and
+   graphics: the **Controls & graphics** link beside the game's status while it runs.
 
 The launcher's **Help** tab covers everything else: controls, graphics options, presets, and all the editors.
 
@@ -68,7 +69,8 @@ src/
   game/               game logic around the game's code: menu engine, config, career, HUD, paints, database, archives
   xbox/               the Xbox side: file system, threads, input, Direct3D, DirectSound
   cpu/                interpreter, translators, the recompiler and its function lists
-  render/             WebGL streaming, software renderer, the browser client
+  render/             frame streaming, the renderer (play-client.js), software renderer, the tool pages
+  native/             the game window: SDL2 / OpenGL add-on (C), WebGL2 on OpenGL, overlays, system-font text
   net/                online races, relay server, UPnP, WebSocket
   tracks/             track packs, glTF, NASCAR Racing 2003 conversion, track physics
   setup/              disc image extractor, XBE converter

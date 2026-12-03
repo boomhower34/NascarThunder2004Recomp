@@ -104,8 +104,8 @@ static __attribute__((noinline)) void st128_s(uint32_t a, u4 v) { st32(a, v[0]);
 /* D3D state setters run natively at the call site (wasm-jit sets NHT[k] = id | stack bytes << 8 for a hooked call
    target whose JavaScript hook says it is one of these; d3d-hle.mjs shareState reads the same state block NST).
    0 = not handled here (unusual arguments): the JavaScript hook runs instead, so the result is always the hook's.
-   NST words: 0-31 stream sources (vb, stride) x16, 32-35 palettes, 36/37 vertex constant dirty range, 64-831 vertex
-   shader constants, 832-959 pixel shader constants (float bits). */
+   NST words: 0-31 stream sources (vb, stride) x16, 32-35 palettes, 36/37 vertex constant dirty range, 40 the draw
+   recorder's state block (rec_draw), 64-831 vertex shader constants, 832-959 pixel shader constants (float bits). */
 extern uint32_t NST[];
 #define NHT ((volatile uint16_t*)(uintptr_t)(ENA - 0x10000))
 static __attribute__((noinline)) uint32_t vsc_n(int32_t reg, uint32_t p, uint32_t dw) {
@@ -115,6 +115,256 @@ static __attribute__((noinline)) uint32_t vsc_n(int32_t reg, uint32_t p, uint32_
   for (uint32_t i = 0; i < dw; i++) { uint32_t v = ld32(p + i * 4); NST[64 + j0 + i] = v; st32(0x19bf50u + (uint32_t)(j0 + i) * 4, v); }
   int32_t *D = (int32_t*)NST; int32_t lo = (int32_t)(j0 >> 2), hi = (int32_t)(((j0 + dw - 1) >> 2) + 1);
   if (lo < D[36]) D[36] = lo; if (hi > D[37]) D[37] = hi; return 1; }
+/* Draw recording fast path (gl-remote.mjs "REC": the recorder's state in guest memory at NST[40]; 0: none). A draw
+   whose state, program, index block and vertex blocks are all as the recorder last saw them (unchanged bytes) is
+   written here as OP_DRAW_SAME words, exactly as RemoteRenderer.record would; anything else returns 0 and the
+   JavaScript hook records it (and keeps the tables these read). Layout: gl-remote.mjs RL_* (offsets) / RH_* (words). */
+#define RS_STABLE 60
+static AI const uint8_t *rs_gp(uint32_t a, uint32_t n) {   /* guest bytes [a, a + n) on fast pages of one mapping, else 0 */
+  uint32_t e = a + (n ? n - 1 : 0); if (e < a) return 0;
+  uint32_t k = *(const uint8_t*)(uintptr_t)(OKB + (a >> 16)); if (!k) return 0;
+  for (uint32_t p = (a >> 16) + 1; p <= (e >> 16); p++) if (*(const uint8_t*)(uintptr_t)(OKB + p) != k) return 0;
+  return (const uint8_t*)(uintptr_t)(a ^ ((k & 2u) << 30)); }
+static AI uint32_t rs_w(const uint8_t *p) { uint32_t v; __builtin_memcpy(&v, p, 4); return v; }
+static __attribute__((noinline)) uint32_t rs_hash(const uint8_t *b, uint32_t len) {   /* gl-remote hashBytes */
+  uint32_t n = len >> 2, h0 = 0x811c9dc5u ^ len, h1 = 0x01000193u, h2 = 0x5bd1e995u, h3 = 0x27d4eb2fu, i = 0;
+  for (; i + 3 < n; i += 4) { h0 = (h0 ^ rs_w(b + i * 4)) * 16777619u; h1 = (h1 ^ rs_w(b + i * 4 + 4)) * 16777619u; h2 = (h2 ^ rs_w(b + i * 4 + 8)) * 16777619u; h3 = (h3 ^ rs_w(b + i * 4 + 12)) * 16777619u; }
+  for (; i < n; i++) h0 = (h0 ^ rs_w(b + i * 4)) * 16777619u;
+  for (uint32_t k = n * 4; k < len; k++) h0 = (h0 ^ b[k]) * 16777619u;
+  return ((h0 ^ (h1 >> 7)) * 0x9e3779b1u) ^ ((h2 ^ (h3 >> 11)) * 0x85ebca6bu); }
+static __attribute__((noinline)) uint32_t rs_probe(const uint8_t *b, uint32_t len, uint32_t aligned) {   /* gl-remote probeBytes */
+  uint32_t n = len >> 2, step = n >> 6, h = 0x811c9dc5u; if (step < 1) step = 1;
+  if (aligned) { for (uint32_t i = 0; i < n; i += step) h = (h ^ rs_w(b + i * 4)) * 16777619u; }
+  else { for (uint32_t i = 0; i < len; i += step * 4) h = (h ^ b[i]) * 16777619u; }
+  return h; }
+/* gl-remote texture0's change check: a sample of the level-0 words (1 in 2^shift bytes, at least every 4th byte) and of
+   the palette; 0x100000000 when the bytes are not all readable here */
+static __attribute__((noinline)) uint64_t rs_texprobe(uint32_t addr, uint32_t bytes, uint32_t shift, uint32_t pd) {
+  uint32_t h = 0x811c9dc5u, step = (bytes >> shift) & ~3u, lim = bytes < (1u << 26) ? bytes : (1u << 26); if (step < 4) step = 4;
+  const uint8_t *p = rs_gp(addr, lim ? lim : 1); if (!p) return 0x100000000ull;
+  if ((addr & 3) == 0) { uint32_t n = lim >> 2, ws = step >> 2; for (uint32_t i = 0; i < n; i += ws) h = (h ^ rs_w(p + i * 4)) * 16777619u; }
+  else { for (uint32_t o = 0; o < lim; o += step) h = (h ^ rs_w(p + o)) * 16777619u; }
+  if (pd) for (uint32_t o = 0; o < 1024; o += 64) h = (h ^ ld32((pd | 0x80000000u) + o)) * 16777619u;
+  return h; }
+#define RH_MODE 0
+#define RH_NW 1
+#define RH_CAP 2
+#define RH_FRAME 3
+#define RH_STVALID 4
+#define RH_LASTPROG 5
+#define RH_QCLAMP 6
+#define RH_QVPGEN 7
+#define RH_VERIFY 8
+#define RH_DRAWS 9
+#define RH_PRIMS 10
+#define RH_KC 12
+#define RH_VNW 40
+#define RH_VFLAG 41
+#define RH_QP 48
+#define RH_M 80
+#define RH_WHY 200
+#define RH_PSVALID 42
+#define RH_PSLAST 43
+#define RH_PSPH 44
+#define RH_PSGEN 45
+#define RH_LASTPSLOT 46
+#define RH_NTGT 47
+#define RH_PITBOX 170
+#define RH_RTC 136
+#define RH_SGENM 144
+#define RH_RGENM 145
+#define RH_VPGENM 146
+#define RH_VPF 147
+#define RH_SV 152
+#define RH_RS 164
+#define RL_TSSP 0x400u
+#define RL_CSH 0x800u
+#define RL_PROG 0x2000u
+#define RL_BUF 0x90000u
+#define RL_ITAB 0x290000u
+#define RL_VTAB 0x490000u
+#define RL_VSCR 0x590000u
+#define RL_TEX 0x598000u
+#define RL_TTAB 0x5d8000u
+#define RL_TGT 0x5f8000u
+#define RN_TEX 4096u
+#define RN_TTAB 4096u
+#define RL_PSIG 0x1400u
+#define RL_STP 0x1500u
+#define RL_WORDS 0x600000u
+#define RN_ITAB 32768u
+#define RN_VTAB 32768u
+#define RN_BUF 65536u
+#define RS_NO(k) do { H[RH_WHY + (k)]++; return 0; } while (0)
+static __attribute__((noinline, no_builtin("memcpy", "memset"))) uint32_t rec_draw(uint32_t kind, uint32_t dprim, uint32_t a1, uint32_t a2) {
+  uint32_t ra = NST[40]; if (!ra) return 0;
+  int32_t *H = (int32_t*)(uintptr_t)(ra);
+  int32_t mode = H[RH_MODE]; if (mode <= 0) return 0;
+  static const int8_t PC[11] = { -1, 0, 1, 6, 2, 3, 4, 5, -2, -2, -2 };
+  int32_t prim = dprim < 11u ? PC[dprim] : -1; if (prim < 0) RS_NO(0);   /* (other primitives become triangles there) */
+  uint32_t count = kind == 0 ? a1 : a2;
+  if (mode == 1) { if (H[RH_VERIFY]) return 0; H[RH_DRAWS]++; H[RH_PRIMS] += (int32_t)count; H[RH_KC + kind * 8 + prim]++; return 1; }   /* (not recording: counted) */
+  if (count == 0) RS_NO(1);
+  int32_t *P0 = (int32_t*)(uintptr_t)(ra + RL_PROG), *B = (int32_t*)(uintptr_t)(ra + RL_BUF);
+  uint32_t vsh = (uint32_t)H[RH_M + 0]; if (!(vsh & 1u)) RS_NO(2);
+  int32_t *P = P0 + (((((vsh >> 1) * 2654435761u) >> 22) & 1023u) * 128u);   /* handle, id, flags, registers, (reg, stream, offset, type) x 16, own constants: count, (component, bits) x 29 */
+  if ((uint32_t)P[0] != vsh || P[1] == 0) RS_NO(3);
+  int32_t flags = P[2], nregs = P[3]; if (!(flags & 17)) RS_NO(4);   /* (too many constants of its own: JavaScript) */
+  int32_t frame = H[RH_FRAME];
+  uint32_t minV, maxV; int32_t ibid = 0;
+  if (kind == 0) {
+    uint32_t addr = a2, nb = count * 2; if (count >= 0x80000u) RS_NO(5);
+    const uint8_t *ip = rs_gp(addr, nb); if (!ip) RS_NO(6);
+    uint32_t ik = ((addr >> 1) + count * 40503u + (uint32_t)prim * 7919u) & 0x3fffffffu;
+    int32_t *I = (int32_t*)(uintptr_t)(ra + RL_ITAB) + (ik & (RN_ITAB / 4 - 1)) * 64u, *Ie = I + 64; uint32_t bs = 0;   /* (4-way sets) */
+    for (; I < Ie; I += 16) { bs = (uint32_t)I[9]; if (I[0] == 1 && (uint32_t)I[1] == ik && (uint32_t)I[2] == addr && (uint32_t)I[3] == count && I[4] == prim && bs < RN_BUF && B[bs * 8] == I[6] && !B[bs * 8 + 5]) break; }
+    if (I == Ie) RS_NO(7);
+    if (I[10] != frame) {
+      if (I[11] >= RS_STABLE && nb >= 512 && ((frame + I[6]) & 3) != 0) { if (rs_probe(ip, nb, (addr & 3) == 0) != (uint32_t)I[12]) RS_NO(8); }
+      else { if (rs_hash(ip, nb) != (uint32_t)I[5]) RS_NO(8); if (++I[11] >= RS_STABLE) I[12] = (int32_t)(nb >= 512 ? rs_probe(ip, nb, (addr & 3) == 0) : 0); }
+      I[10] = frame; B[bs * 8 + 4] = frame;
+    }
+    ibid = I[6]; minV = (uint32_t)I[7]; maxV = (uint32_t)I[8];
+  } else { minV = a1; maxV = a1 + count - 1; }
+  /* vertex blocks: per stream the bytes of the vertices used */
+  int32_t at[16 * 5]; int32_t na = 0; uint32_t done = 0; int32_t sid[16], sstr[16];
+  if (nregs > 16) RS_NO(9);
+  for (int32_t j = 0; j < nregs; j++) {
+    const int32_t *r = P + 4 + j * 4; uint32_t sk = (uint32_t)r[1] & 15u;
+    if (!(done & (1u << sk))) {
+      uint32_t vb = NST[2 * sk], stride = NST[2 * sk + 1]; if (!vb) continue;
+      uint32_t base = ld32(vb + 4) | 0x80000000u, start = base + minV * stride;
+      uint64_t len64 = (uint64_t)(maxV - minV + 1) * stride; if (maxV < minV || len64 == 0 || len64 > (16u << 20)) continue;
+      uint32_t len = (uint32_t)len64, vk = ((start >> 2) + len * 40503u) & 0x3fffffffu;
+      int32_t *V = (int32_t*)(uintptr_t)(ra + RL_VTAB) + (vk & (RN_VTAB / 4 - 1)) * 32u, *Ve = V + 32; uint32_t bs = 0;
+      for (; V < Ve; V += 8) { bs = (uint32_t)V[4]; if (V[0] == 1 && (uint32_t)V[1] == vk && (uint32_t)V[2] == start && (uint32_t)V[3] == len && bs < RN_BUF && B[bs * 8] == V[5] && !B[bs * 8 + 5]) break; }
+      if (V == Ve) RS_NO(10);
+      if (V[6] != frame) {
+        uint32_t hl = (uint32_t)V[7]; const uint8_t *vp = rs_gp(start, hl); if (!vp) RS_NO(11);
+        int32_t *E = B + bs * 8;   /* id, hash, same, probe, used, dead */
+        E[4] = frame;
+        if (!(E[2] >= RS_STABLE && ((frame + E[0]) & 3) != 0 && hl >= 512 && rs_probe(vp, hl, (start & 3) == 0) == (uint32_t)E[3])) {
+          if (rs_hash(vp, hl) != (uint32_t)E[1]) RS_NO(12);   /* changed: JavaScript sends the new bytes */
+          if (++E[2] >= RS_STABLE) E[3] = (int32_t)(hl >= 512 ? rs_probe(vp, hl, (start & 3) == 0) : 0);
+        }
+        V[6] = frame;
+      }
+      done |= 1u << sk; sid[sk] = V[5]; sstr[sk] = (int32_t)stride;
+    }
+    at[na++] = r[0]; at[na++] = sid[sk]; at[na++] = r[2]; at[na++] = sstr[sk]; at[na++] = r[3];
+  }
+  if ((flags & 2) && maxV - minV < 16) RS_NO(13);   /* (HUD quads: the edge clamp check) */
+  /* the state is the previous draw's (gl-remote record's quick check) or worked out here (record's full state path,
+     from what JavaScript left for this frame: the render target, the textures' lookups, the render states, the pixel
+     state); anything else: JavaScript */
+  const uint8_t *T = rs_gp((uint32_t)H[RH_M + 12], 512); if (!T || (H[RH_M + 12] & 3)) RS_NO(15);
+  uint32_t q[24]; q[0] = vsh; q[1] = (uint32_t)H[RH_M + 1]; q[2] = (uint32_t)H[RH_M + 2]; q[3] = (uint32_t)H[RH_M + 3]; q[4] = (uint32_t)H[RH_M + 4];
+  q[5] = (uint32_t)H[RH_M + 5]; q[6] = H[RH_M + 6] ? 1u : 0u; q[7] = (uint32_t)frame;
+  for (uint32_t s = 0; s < 4; s++) { uint32_t t = (uint32_t)H[RH_M + 8 + s]; q[8 + s] = t; q[12 + s] = t ? ld32(t + 4) : 0u; q[16 + s] = t ? ld32(t + 12) : 0u; q[20 + s] = NST[32 + s]; }
+  const uint32_t *Q = (const uint32_t*)(H + RH_QP); const int32_t *TP = (const int32_t*)(uintptr_t)(ra + RL_TSSP);
+  int quick = H[RH_STVALID] == 1 && H[RH_QVPGEN] == H[RH_M + 7] && H[RH_QCLAMP] == 0;
+  for (uint32_t i = 0; quick && i < 24; i++) if (Q[i] != q[i]) quick = 0;
+  { static const uint8_t TK[9] = { 0, 1, 3, 12, 14, 15, 16, 18, 19 };
+    for (uint32_t s = 0; quick && s < 4; s++) for (uint32_t k = 0; k < 9; k++) { uint32_t i = s * 32 + TK[k]; if ((int32_t)rs_w(T + i * 4) != TP[i]) { quick = 0; break; } } }
+  int32_t st[48]; int same = quick;
+  if (!quick) {
+    if (H[RH_M + 4] != H[RH_SGENM] || H[RH_M + 5] != H[RH_RGENM] || H[RH_M + 7] != H[RH_VPGENM]) RS_NO(30);   /* (render states / viewport not mirrored yet) */
+    if (H[RH_RTC] != H[RH_M + 2] || H[RH_RTC + 4] != frame) RS_NO(31);
+    int32_t tk[4], tid[4], tw[4], th[4], tl[4];
+    for (uint32_t s = 0; s < 4; s++) {
+      uint32_t t = (uint32_t)H[RH_M + 8 + s]; tk[s] = 0; tid[s] = tw[s] = th[s] = tl[s] = 0; if (!t) continue;
+      /* record texture: a render target, else the texture's entry (probed once a frame, as texture0 does) */
+      uint32_t fw = ld32(t + 12), sz = ld32(t + 16), data = ld32(t + 4) & 0x7fffffffu; int32_t ng = H[RH_NTGT]; if (ng < 0 || ng > 16) RS_NO(35);
+      const int32_t *G = (const int32_t*)(uintptr_t)(ra + RL_TGT); int32_t gi = -1;
+      for (int32_t i = 0; i < ng; i++) if ((uint32_t)G[i * 4] == data) { gi = i; break; }
+      if (gi >= 0) { tk[s] = 2; tid[s] = (int32_t)data; tw[s] = G[gi * 4 + 1]; th[s] = G[gi * 4 + 2]; tl[s] = sz ? 1 : 0; continue; }
+      uint32_t pal = NST[32 + s], pd = pal ? ld32(pal + 4) : 0u;
+      if (pd && !sz && H[RH_PITBOX] && ((fw >> 8) & 0xffu) == 0x0bu && (1 << ((fw >> 20) & 15)) == H[RH_PITBOX + 1] && (1 << ((fw >> 24) & 15)) == H[RH_PITBOX + 2]) RS_NO(36);   /* (the pit box sheet's size: gl-remote pitBoxTexture) */
+      if (((fw >> 8) & 0xffu) == 0x0bu && !pd) RS_NO(37);
+      uint32_t tkey = ((data >> 2) + fw * 31u + sz * 17u + pd * 13u) & 0x3fffffffu;
+      const int32_t *TT = (const int32_t*)(uintptr_t)(ra + RL_TTAB) + (tkey & (RN_TTAB / 4 - 1)) * 32u, *TTe = TT + 32; int32_t *X0 = (int32_t*)(uintptr_t)(ra + RL_TEX), *X = 0;
+      for (; TT < TTe; TT += 8) { uint32_t sl = (uint32_t)TT[6]; if (TT[0] == 1 && (uint32_t)TT[1] == tkey && (uint32_t)TT[2] == data && (uint32_t)TT[3] == fw && (uint32_t)TT[4] == sz && (uint32_t)TT[5] == pd
+          && sl < RN_TEX && X0[sl * 16] == TT[7] && !X0[sl * 16 + 5]) { X = X0 + sl * 16; break; } }
+      if (!X) RS_NO(38);
+      if (X[6] != frame) {   /* id, probe, light probe, same, used, dead, frame checked, w, h, linear, bytes, probe set, light probe set */
+        uint32_t addr = data | 0x80000000u, bytes = (uint32_t)X[10]; int light = X[3] >= RS_STABLE && ((frame + X[0]) & 3) != 0;
+        uint64_t pr = rs_texprobe(addr, bytes, light ? 7 : 10, pd); if (pr >> 32) RS_NO(39);
+        X[4] = frame;
+        if (light) { if (!X[12] || (int32_t)(uint32_t)pr != X[2]) RS_NO(40); }
+        else { if (!X[11] || (int32_t)(uint32_t)pr != X[1]) RS_NO(40);
+          if (++X[3] >= RS_STABLE - 1) { uint64_t lp = rs_texprobe(addr, bytes, 7, pd); if (lp >> 32) RS_NO(39); X[2] = (int32_t)(uint32_t)lp; X[12] = 1; } }
+        X[6] = frame;
+      }
+      tk[s] = 1; tid[s] = X[0]; tw[s] = X[7]; th[s] = X[8]; tl[s] = X[9];
+    }
+    /* the pixel state: the same 31 numbers as the previous lookup (record pixelState), else JavaScript */
+    if (H[RH_PSVALID] != 1 || H[RH_PSPH] != H[RH_M + 1] || H[RH_PSGEN] != H[RH_M + 13]) RS_NO(33);
+    { const double *G = (const double*)(uintptr_t)(ra + RL_PSIG); static const uint8_t SK[6] = { 12, 14, 15, 16, 18, 19 };
+      uint32_t aEn = H[RH_SV + 9] ? 1u : 0u;
+      if (G[1] != (double)(uint32_t)((tk[0] ? 1 : 0) | (tk[1] ? 2 : 0) | (tk[2] ? 4 : 0) | (tk[3] ? 8 : 0)) || G[2] != (double)aEn
+          || G[3] != (double)(aEn ? (uint32_t)H[RH_SV + 10] : 0u) || G[4] != (double)(aEn ? (uint32_t)H[RH_SV + 11] : 0u)
+          || G[5] != (double)(uint32_t)H[RH_RS + 3] || G[6] != (double)(uint32_t)H[RH_RS + 4]) RS_NO(33);
+      for (uint32_t s = 0; s < 4; s++) for (uint32_t j = 0; j < 6; j++) if (G[7 + s * 6 + j] != (double)rs_w(T + (s * 32 + SK[j]) * 4)) RS_NO(33); }
+    uint32_t ds = (uint32_t)H[RH_M + 3], zf = ds ? (ld32(ds + 12) >> 8) & 0xffu : 0x2au;
+    int32_t zs = (zf == 0x2c || zf == 0x30 || zf == 0x2d || zf == 0x31) ? 65535 : 16777215;
+    st[0] = P[1]; st[1] = H[RH_RTC + 1]; st[2] = H[RH_RTC + 2]; st[3] = H[RH_RTC + 3]; st[4] = 1; st[5] = H[RH_M + 6] ? -zs : zs;
+    st[6] = H[RH_VPF]; st[7] = H[RH_VPF + 1]; st[8] = H[RH_VPF + 2]; st[9] = H[RH_VPF + 3]; st[10] = ds ? 1 : 0;
+    st[11] = H[RH_SV]; st[12] = H[RH_SV + 1]; st[13] = H[RH_SV + 2]; st[14] = H[RH_SV + 3]; st[15] = H[RH_SV + 4]; st[16] = H[RH_RS];
+    st[17] = H[RH_SV + 5]; st[18] = H[RH_SV + 6]; st[19] = H[RH_SV + 7]; st[20] = H[RH_SV + 8]; st[21] = H[RH_RS + 1]; st[22] = H[RH_RS + 2]; st[23] = H[RH_PSLAST];
+    for (uint32_t s = 0, o = 24; s < 4; s++, o += 6) {
+      if (!tk[s]) { st[o] = st[o + 1] = st[o + 2] = st[o + 3] = st[o + 4] = st[o + 5] = 0; continue; }
+      st[o] = tk[s] == 2 ? 2 : 1; st[o + 1] = tid[s]; st[o + 2] = tw[s]; st[o + 3] = th[s]; st[o + 4] = tl[s] ? 1 : 0;
+      uint32_t au = rs_w(T + (s * 32 + 0) * 4), av = rs_w(T + (s * 32 + 1) * 4), mg = rs_w(T + (s * 32 + 3) * 4); if (!au) au = 1; if (!av) av = 1;
+      st[o + 5] = (int32_t)(au | (av << 8) | ((mg >= 2 ? 1u : 0u) << 16));
+    }
+    const int32_t *SP = (const int32_t*)(uintptr_t)(ra + RL_STP); same = H[RH_STVALID] == 1;
+    for (uint32_t i = 0; same && i < 48; i++) if (st[i] != SP[i]) same = 0;
+  }
+  /* changed vertex shader constants (record constants): written since the last draw (NST 36 / 37) and, for another
+     program than the last, the registers of both programs' own constants; changed: different as Object.is */
+  int32_t lo = (int32_t)NST[36], hi = (int32_t)NST[37]; if (lo < 0 || hi > 192) RS_NO(19);
+  uint32_t *SH = (uint32_t*)(uintptr_t)(ra + RL_CSH); static uint32_t nv[768]; uint32_t vis[6] = { 0 }, chm[6] = { 0 }; int32_t nc = 0, nr = 0;
+  int32_t no = (flags & 1) ? 0 : P[68]; int sw = H[RH_LASTPROG] != P[1]; const int32_t *LP = 0;
+  if (sw && H[RH_LASTPROG]) { LP = P0 + (uint32_t)H[RH_LASTPSLOT] * 128u; if ((uint32_t)H[RH_LASTPSLOT] >= 1024u || LP[1] != H[RH_LASTPROG] || !(LP[2] & 17)) RS_NO(34); }
+#define RS_VISIT(vv) do { uint32_t v_ = (uint32_t)(vv); if (v_ < 192 && !(vis[v_ >> 5] & (1u << (v_ & 31)))) { vis[v_ >> 5] |= 1u << (v_ & 31); uint32_t b_ = v_ * 4, d_ = 0; \
+    for (uint32_t k = 0; k < 4; k++) { uint32_t i_ = b_ + k, xv = NST[64 + i_]; for (int32_t j = 0; j < no; j++) if ((uint32_t)P[69 + j * 2] == i_) { xv = (uint32_t)P[70 + j * 2]; break; } \
+      uint32_t o_ = SH[i_]; int eq = xv == o_ || (((xv & 0x7fffffffu) > 0x7f800000u) && ((o_ & 0x7fffffffu) > 0x7f800000u)); nv[i_] = eq ? o_ : xv; if (!eq) d_ = 1; } \
+    if (d_) { chm[v_ >> 5] |= 1u << (v_ & 31); nc++; } } } while (0)
+  if ((flags & 1) && !sw) {   /* (the fast loop: compared as bits) */
+    for (int32_t v = lo; v < hi; v++) { uint32_t b = (uint32_t)v * 4;
+      if (NST[64 + b] != SH[b] || NST[65 + b] != SH[b + 1] || NST[66 + b] != SH[b + 2] || NST[67 + b] != SH[b + 3]) { for (uint32_t k = 0; k < 4; k++) nv[b + k] = NST[64 + b + k]; chm[v >> 5] |= 1u << (v & 31); nc++; } }
+  } else {
+    for (int32_t v = lo; v < hi; v++) RS_VISIT(v);
+    if (sw) { if (LP && !(LP[2] & 1)) for (int32_t j = 0; j < LP[68]; j++) RS_VISIT((uint32_t)LP[69 + j * 2] >> 2); for (int32_t j = 0; j < no; j++) RS_VISIT((uint32_t)P[69 + j * 2] >> 2); }
+  }
+  /* (runs: registers whose previous one did not change; walked by set bits, most draws change none or a few) */
+#define RS_CH(v) ((v) < 192u && (chm[(v) >> 5] & (1u << ((v) & 31))))
+  if (nc) for (uint32_t wd = 0; wd < 6; wd++) for (uint32_t m = chm[wd]; m; m &= m - 1) { uint32_t v = wd * 32 + (uint32_t)__builtin_ctz(m); if (v == 0 || !RS_CH(v - 1)) nr++; }
+  int32_t need = (same ? 5 : 16) + na + 1 + nr * 2 + nc * 4 + (same ? 0 : 37);
+  int32_t *W; int32_t w0;
+  if (H[RH_VERIFY]) { W = (int32_t*)(uintptr_t)(ra + RL_VSCR); w0 = 0; if (need > 16384) RS_NO(20); }
+  else { if (H[RH_NW] + need > H[RH_CAP]) RS_NO(20); W = (int32_t*)(uintptr_t)(ra + RL_WORDS); w0 = H[RH_NW]; }
+  int32_t *w = W + w0;
+  if (same) { *w++ = 5; *w++ = prim; *w++ = (int32_t)count; *w++ = ibid; }
+  else { *w++ = 1; *w++ = prim; *w++ = (int32_t)count; *w++ = ibid; for (uint32_t i = 0; i < 11; i++) *w++ = st[i]; }
+  *w++ = na / 5; for (int32_t i = 0; i < na; i++) *w++ = at[i];
+  *w++ = nr;
+  if (nc) for (uint32_t wd = 0; wd < 6; wd++) for (uint32_t m = chm[wd]; m; m &= m - 1) { uint32_t v = wd * 32 + (uint32_t)__builtin_ctz(m); if (v && RS_CH(v - 1)) continue;
+    uint32_t e = v + 1; while (RS_CH(e)) e++; *w++ = (int32_t)v; *w++ = (int32_t)(e - v); for (uint32_t i = v * 4; i < e * 4; i++) *w++ = (int32_t)nv[i]; }
+  if (!same) for (uint32_t i = 11; i < 48; i++) *w++ = st[i];
+  if (H[RH_VERIFY]) { H[RH_VNW] = need; H[RH_VFLAG] = 1; return 0; }   /* (tests: JavaScript records it too, and compares) */
+  /* commit: as record leaves it */
+  if (nc) for (uint32_t wd = 0; wd < 6; wd++) for (uint32_t m = chm[wd]; m; m &= m - 1) { uint32_t v = wd * 32 + (uint32_t)__builtin_ctz(m); for (uint32_t k = 0; k < 4; k++) SH[v * 4 + k] = nv[v * 4 + k]; }
+  NST[36] = 192; NST[37] = 0;
+  if (sw) { H[RH_LASTPROG] = P[1]; H[RH_LASTPSLOT] = (int32_t)((uint32_t)(P - P0) / 128u); }
+  if (!quick) {
+    uint32_t *QW = (uint32_t*)(H + RH_QP); for (uint32_t i = 0; i < 24; i++) QW[i] = q[i];
+    int32_t *TW = (int32_t*)(uintptr_t)(ra + RL_TSSP); for (uint32_t i = 0; i < 128; i++) TW[i] = (int32_t)rs_w(T + i * 4);
+    H[RH_QVPGEN] = H[RH_M + 7]; H[RH_QCLAMP] = 0;
+    if (!same) { int32_t *SP = (int32_t*)(uintptr_t)(ra + RL_STP); for (uint32_t i = 0; i < 48; i++) SP[i] = st[i]; H[RH_STVALID] = 1; }
+  }
+  H[RH_NW] = w0 + need; H[RH_DRAWS]++; H[RH_PRIMS] += (int32_t)count; H[RH_KC + kind * 8 + prim]++;
+  return 1; }
 static __attribute__((noinline)) uint32_t nhook(uint32_t v, uint32_t ecx, uint32_t edx, uint32_t esp) {
   switch (v & 0xff) {
     case 1: { uint32_t i = ld32(esp + 4); if (i >= 16) return 0; NST[2 * i] = ld32(esp + 8); NST[2 * i + 1] = ld32(esp + 12); return 1; }   /* SetStreamSource */
@@ -124,6 +374,8 @@ static __attribute__((noinline)) uint32_t nhook(uint32_t v, uint32_t ecx, uint32
     case 5: return vsc_n((int32_t)ecx, edx, ld32(esp + 4));                                                                             /* SetVertexShaderConstantNotInline(Fast) */
     case 6: { uint32_t reg = ld32(esp + 4), p = ld32(esp + 8), n = ld32(esp + 12); if (n > 32 || p > 0xffffffffu - n * 16) return 0;     /* SetPixelShaderConstant */
       for (uint32_t i = 0; i < n * 4; i++) NST[832 + (uint32_t)(((uint64_t)reg * 4 + i) % 128)] = ld32(p + i * 4); return 1; }
+    case 7: return rec_draw(0, ld32(esp + 4), ld32(esp + 8), ld32(esp + 12));                                                         /* DrawIndexedVertices */
+    case 8: return rec_draw(1, ld32(esp + 4), ld32(esp + 8), ld32(esp + 12));                                                         /* DrawVertices */
   }
   return 0; }
 // flags (x86emu alu / szp): CF 1, PF 4, ZF 0x40, SF 0x80, OF 0x800
@@ -798,7 +1050,8 @@ export function build({ entries, out = ROOT, log = console.log, native = false }
 // above are SSE instructions).
 export const nativeName = (platform = process.platform, arch = process.arch) => `recomp-native-${platform}-${arch}.node`;
 function buildNative({ header, units, dir, out, log, manifest, fns, ctx }) {
-  const target = process.env.RC_TARGET ?? "x86_64-linux-gnu", win = target.includes("windows"), mac = target.includes("apple");
+  const nt = findNativeTools({ target: process.env.RC_TARGET }); if (!nt.ok) throw new Error(nt.why);
+  const target = nt.target, win = target.includes("windows"), mac = target.includes("apple");
   const plat = win ? "win32" : mac ? "darwin" : "linux";
   fs.writeFileSync(join(dir, "recomp.h"), nativize(header));
   units.forEach((u, k) => fs.writeFileSync(join(dir, `u${k}.c`), nativize(u.join("\n"))));
@@ -811,15 +1064,15 @@ function buildNative({ header, units, dir, out, log, manifest, fns, ctx }) {
     ...(win ? [] : ["-fPIC", "-fvisibility=hidden"]), ...(process.env.RC_NOTE ? ["-DRC_NOTE"] : []), ...(process.env.RC_COUNT ? ["-DRC_COUNT"] : []), ...(process.env.RC_CAP ? [`-DRC_CAP=${process.env.RC_CAP}u`] : []),
     "-Wno-unused-label", "-Wno-unused-variable", "-Wno-unsupported-floating-point-opt", "-Wno-incompatible-library-redeclaration", "-c"];
   const srcs = [...units.map((_, k) => `u${k}`), "glue"];
-  compileAll(srcs.map(n => ["clang", [...cflags, "-o", join(dir, `${n}.o`), join(dir, `${n}.c`)]]), Math.max(1, Math.min(os.availableParallelism(), 8)));
+  compileAll(srcs.map(n => [nt.clang, [...cflags, "-o", join(dir, `${n}.o`), join(dir, `${n}.c`)]]), Math.max(1, Math.min(os.availableParallelism(), 8)));
   const nPath = join(out, nativeName(plat, "x64")), objs = srcs.map(n => join(dir, `${n}.o`));
   if (win) {
     // a DLL with no C library: kernel32 (GetModuleHandleA / GetProcAddress) through an import library made here
     fs.writeFileSync(join(dir, "k32.def"), "LIBRARY kernel32.dll\nEXPORTS\nGetModuleHandleA\nGetProcAddress\n");
-    execFileSync("llvm-dlltool", ["-m", "i386:x86-64", "-d", join(dir, "k32.def"), "-l", join(dir, "kernel32.lib")], { stdio: "inherit" });
-    execFileSync("lld-link", ["/dll", "/noentry", "/nodefaultlib", "/machine:x64", `/out:${nPath}`, ...objs, join(dir, "kernel32.lib")], { stdio: "inherit" });
-  } else if (mac) execFileSync(findClang().clang, [`--target=${target}`, "-shared", "-nostdlib", "-undefined", "dynamic_lookup", "-o", nPath, ...objs], { stdio: "inherit" });
-  else execFileSync(findClang().clang, [`--target=${target}`, "-shared", "-nostdlib", "-fuse-ld=lld", "-o", nPath, ...objs], { stdio: "inherit" });
+    execFileSync(nt.dlltool, ["-m", "i386:x86-64", "-d", join(dir, "k32.def"), "-l", join(dir, "kernel32.lib")], { stdio: "inherit" });
+    execFileSync(nt.lldLink, ["/dll", "/noentry", "/nodefaultlib", "/machine:x64", `/out:${nPath}`, ...objs, join(dir, "kernel32.lib")], { stdio: "inherit" });
+  } else if (mac) execFileSync(nt.clang, [`--target=${target}`, "-shared", "-nostdlib", "-undefined", "dynamic_lookup", "-o", nPath, ...objs], { stdio: "inherit" });
+  else execFileSync(nt.clang, [`--target=${target}`, "-shared", "-nostdlib", `--ld-path=${nt.ldLld}`, "-o", nPath, ...objs], { stdio: "inherit" });
   fs.rmSync(dir, { recursive: true, force: true });
   const un = new Map(); for (const f of fns) for (const [k, v] of f.unsupported) un.set(k, (un.get(k) ?? 0) + v);
   manifest.unsupported = [...un].sort((a, b) => b[1] - a[1]); manifest.ext = [...ctx.ext.keys()]; manifest.nsta = NSTA;
@@ -832,8 +1085,7 @@ function buildNative({ header, units, dir, out, log, manifest, fns, ctx }) {
 // not have: now a small Node pool in a child process, so build() stays synchronous.) Prints "[done/total] compiled"
 // as units finish (the launcher's progress bar). A command named "clang" runs the compiler findClang() found.
 function compileAll(cmds, par) {
-  const cc = findClang(); if (!cc.ok) throw new Error(cc.why);
-  const list = cmds.map(([c, a]) => [c === "clang" ? cc.clang : c, a]);
+  const list = cmds.map(([c, a]) => { if (c !== "clang") return [c, a]; const cc = findClang(); if (!cc.ok) throw new Error(cc.why); return [cc.clang, a]; });
   const pool = `const { spawn } = require("node:child_process"); const cmds = JSON.parse(require("node:fs").readFileSync(0, "utf8")), par = ${par | 0 || 1};
 let next = 0, done = 0, failed = 0;
 const one = () => { if (failed || next >= cmds.length) return; const [c, a] = cmds[next++];
@@ -863,6 +1115,30 @@ export function vectorAsm() {
 // NT04_CLANG (a clang executable), tools/llvm/bin beside this file (an LLVM unpacked there), the PATH, then the usual
 // install folders (Windows LLVM installer, Homebrew llvm). { ok, clang, wasmLd, version } or { ok: false, why }.
 let clangFound = null;
+// The native build's tools: a clang that targets x86-64 for this system and its linker (Windows: lld-link and
+// llvm-dlltool; Linux: ld.lld; macOS: the system linker). The WebAssembly-only clang shipped in tools/llvm cannot make
+// it: LLVM from llvm.org (Windows: the LLVM-...-win64.exe installer) or the system's packages.
+let nativeFound = null;
+export function findNativeTools({ fresh = false, target } = {}) {
+  if (nativeFound && !fresh) return nativeFound;
+  const win = process.platform === "win32", exe = n => win ? n + ".exe" : n, tgt = target ?? (win ? "x86_64-pc-windows-msvc" : process.platform === "darwin" ? "x86_64-apple-darwin" : "x86_64-linux-gnu");
+  const pathDirs = (process.env.PATH ?? "").split(win ? ";" : ":").filter(Boolean);
+  const dirs = [process.env.NT04_NATIVE_LLVM, ...pathDirs, ...(win ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "LLVM", "bin"), join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "LLVM", "bin")]
+    : ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin", ...[20, 19, 18, 17, 16, 15].map(v => `/usr/lib/llvm-${v}/bin`)])].filter(Boolean);
+  const wantTool = tgt.includes("windows") ? ["lld-link", "llvm-dlltool"] : tgt.includes("apple") ? [] : ["ld.lld"];
+  let why = "no clang for x86-64 found: install LLVM from llvm.org (Windows: the LLVM-...-win64.exe installer)";
+  for (const d of dirs) {
+    const clang = join(d, exe("clang")); if (!fs.existsSync(clang)) continue;
+    let targets = "", version = ""; try { version = execFileSync(clang, ["--version"], { encoding: "utf8", windowsHide: true }).split("\n")[0].trim(); targets = execFileSync(clang, ["-print-targets"], { encoding: "utf8", windowsHide: true }); } catch { continue; }
+    if (!/\bx86-64\b/.test(targets)) { why = `${clang} has no x86-64 target (the WebAssembly-only compiler): install LLVM from llvm.org`; continue; }
+    const tools = {}; let missing = null;
+    for (const t of wantTool) { const f = [d, ...dirs].map(x => join(x, exe(t))).find(f => fs.existsSync(f)); if (!f) { missing = t; break; } tools[t] = f; }
+    if (missing) { why = `${missing} not found beside ${clang}: install the full LLVM from llvm.org`; continue; }
+    return nativeFound = { ok: true, clang, version, target: tgt, lldLink: tools["lld-link"], dlltool: tools["llvm-dlltool"], ldLld: tools["ld.lld"] };
+  }
+  return nativeFound = { ok: false, why };
+}
+
 export function findClang({ fresh = false } = {}) {
   if (clangFound && !fresh) return clangFound;
   const win = process.platform === "win32", exe = n => win ? n + ".exe" : n;

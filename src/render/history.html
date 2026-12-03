@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Season History</title>
+<style>
+:root { --bg: #f4f5f7; --card: #fff; --ink: #1c2230; --dim: #687083; --line: #e2e5ea; --acc: #2457c5; --hi: #fff6d6; --on: #e8eefc; --gold: #b8860b; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14171d; --card: #1d212a; --ink: #e6e8ee; --dim: #9098aa; --line: #2c313c; --acc: #7aa2ff; --hi: #3a3420; --on: #26304a; --gold: #e8b923; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1320px; margin: 0 auto; padding: 20px 16px 48px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 14px; }
+h1 { font-size: 22px; margin: 0; } h2 { font-size: 16px; margin: 0 0 10px; }
+.dim { color: var(--dim); }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+select, input[type=search], button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
+button { cursor: pointer; } button.on { background: var(--on); border-color: var(--acc); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.tile .k { font-size: 12px; color: var(--dim); } .tile .v { font-size: 16px; font-weight: 600; margin-top: 2px; } .tile .s { font-size: 12px; color: var(--dim); }
+.tile.champ { border-color: var(--gold); } .tile.champ .v { color: var(--gold); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 7px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th { font-weight: 600; color: var(--dim); font-size: 12px; }
+th[data-k] { cursor: pointer; user-select: none; } th.sorted::after { content: " \25BE"; } th.sorted.asc::after { content: " \25B4"; }
+td.l, th.l { text-align: left; }
+tr.me td { background: var(--hi); }
+tbody tr.race { cursor: pointer; } tbody tr.race:hover { background: var(--on); }
+tr.detail > td { background: var(--bg); padding: 10px; }
+tr.detail table { background: var(--card); border-radius: 6px; }
+.ex { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 9px; padding: 0 6px; margin-left: 6px; }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 9px; background: var(--on); color: var(--acc); margin-left: 6px; }
+.empty { color: var(--dim); font-style: italic; }
+.tabs { display: inline-flex; gap: 6px; margin-bottom: 10px; }
+.note { font-size: 12px; color: var(--dim); margin: 8px 0 0; }
+:root[data-embed] { --bg: #161b22; --card: #1b212a; --ink: #e6e8eb; --dim: #8b949e; --line: #262d36; --acc: #e8b923; --hi: #3a3420; --on: #222a33; --gold: #e8b923; }
+:root[data-embed] main { padding: 0 0 24px; max-width: none; } :root[data-embed] h1 { display: none; }
+</style>
+<script>if (/[?&]embed\b/.test(location.search)) document.documentElement.dataset.embed = "";</script>
+</head>
+<body><main>
+<header><h1>Season History</h1><select id="pick" aria-label="Season"></select><span id="meta" class="dim"></span></header>
+<div id="out"><section><p class="empty">Loading…</p></section></div>
+</main>
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const money = v => v == null ? "–" : "$" + Math.round(v).toLocaleString();
+const num = v => v == null ? "–" : v;
+const nm = p => p ? `${p.car ? "#" + esc(p.car) + " " : ""}${esc(p.name)}${p.player ? '<span class="tag">you</span>' : ""}` : "–";
+const lap = t => t == null ? "–" : t.toFixed(3) + "s";
+let H = null, S = null, open = new Set();
+const view = { tab: "races", sort: "rank", asc: true };
+try { Object.assign(view, JSON.parse(localStorage.getItem("histView") || "{}")); } catch {}
+const keep = () => { try { localStorage.setItem("histView", JSON.stringify(view)); } catch {} };
+
+async function load() {
+  try { H = await (await fetch("/history.json", { cache: "no-store" })).json(); } catch { H = null; }
+  const pick = document.getElementById("pick");
+  if (!H?.seasons?.length) { pick.style.display = "none"; document.getElementById("out").innerHTML = `<section><p class="empty">No career seasons yet. Load or play a career in the game, then open this page again.</p></section>`; return; }
+  document.getElementById("meta").textContent = `${H.player ? H.player + " · " : ""}${H.source === "saved" ? "as last saved " + new Date(H.time).toLocaleString() : "live"}`;
+  pick.innerHTML = H.seasons.map((s, i) => `<option value="${i}">${s.year}${s.current ? " (this season)" : s.champion ? " · " + esc(s.champion.name) : ""}</option>`).join("");
+  pick.onchange = () => { open.clear(); show(+pick.value); };
+  show(0);
+}
+function tiles(s) {
+  const rs = s.races.filter(r => !r.exhibition), wins = new Map(), poles = new Map(), led = new Map();
+  for (const r of rs) { wins.set(r.winner.name, (wins.get(r.winner.name) || 0) + 1); if (r.pole) poles.set(r.pole.name, (poles.get(r.pole.name) || 0) + 1); for (const x of r.results) if (x.led) led.set(x.name, (led.get(x.name) || 0) + x.led); }
+  const top = m => [...m].sort((a, b) => b[1] - a[1])[0];
+  const leader = s.standings[0], me = s.standings.find(x => x.player);
+  const t = [];
+  if (s.champion) t.push(["Champion", nm(s.champion), `${s.champion.points} points · ${s.champion.wins} wins`, "champ"]);
+  else if (leader) t.push([s.current ? "Points leader" : "Top of the points", nm(leader), `${leader.points} points`]);
+  if (s.standings[1] && leader) t.push(["Runner-up", nm(s.standings[1]), `${leader.points - s.standings[1].points} points behind`]);
+  t.push(["Races", `${rs.length}${s.upcoming.length ? " of " + (rs.length + s.upcoming.filter(u => !u.exhibition).length) : ""}`, s.races.length > rs.length ? `+ ${s.races.length - rs.length} exhibition` : ""]);
+  if (rs.length) t.push(["Different winners", wins.size, ""]);
+  const w = top(wins); if (w) t.push(["Most wins", esc(w[0]), `${w[1]}`]);
+  const p = top(poles); if (p) t.push(["Most poles", esc(p[0]), `${p[1]}`]);
+  const l = top(led); if (l) t.push(["Most laps led", esc(l[0]), `${l[1]} laps`]);
+  if (rs.length) { const lc = rs.reduce((a, r) => a + (r.leadChanges ?? 0), 0), ca = rs.reduce((a, r) => a + (r.cautions ?? 0), 0); t.push(["Lead changes / cautions", `${lc} / ${ca}`, "all races"]); }
+  if (me) t.push(["You", `${me.rank ? "P" + me.rank : "–"} · ${me.points} pts`, `${me.wins} wins · ${me.top5} top 5 · avg finish ${num(me.avgFinish)}`]);
+  return `<div class="tiles">${t.map(([k, v, s2, c]) => `<div class="tile ${c || ""}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s2 || ""}</div></div>`).join("")}</div>`;
+}
+function show(i) {
+  S = H.seasons[i];
+  document.getElementById("out").innerHTML = `<section>${tiles(S)}</section>
+    <section><div class="tabs"><button data-t="races">Races</button><button data-t="standings">Standings</button></div><div id="body"></div></section>`;
+  document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { view.tab = b.dataset.t; keep(); body(); });
+  body();
+}
+function body() {
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === view.tab));
+  view.tab === "standings" ? standings() : races();
+}
+function races() {
+  const el = document.getElementById("body");
+  if (!S.races.length && !S.upcoming.length) { el.innerHTML = `<p class="empty">No race results kept for ${S.year}. Results are kept from the end of each season played with this version (the Standings tab has the season's totals).</p>`; return; }
+  const me = r => r.results.find(x => x.player);
+  el.innerHTML = `<div class="scroll"><table><thead><tr><th>#</th><th class="l">Race</th><th class="l">Winner</th><th class="l">Pole</th><th class="l">Most laps led</th><th>Lead changes</th><th>Cautions</th><th>Laps</th><th>You</th></tr></thead><tbody>
+    ${S.races.map(r => { const m = me(r); return `<tr class="race" data-r="${r.rord}"><td>${r.rord}</td><td class="l">${esc(r.name)}${r.exhibition ? '<span class="ex">exhibition</span>' : ""}<div class="dim" style="font-size:12px">${esc(r.track)}</div></td>
+      <td class="l">${nm(r.winner)}</td><td class="l">${nm(r.pole)}</td><td class="l">${r.mostLed ? nm(r.mostLed) + ` <span class="dim">(${r.mostLed.laps})</span>` : "–"}</td>
+      <td>${num(r.leadChanges)}</td><td>${r.cautions == null ? "–" : r.cautions + (r.cautionLaps ? ` <span class="dim">(${r.cautionLaps} laps)</span>` : "")}</td><td>${r.laps}</td><td>${m ? `P${m.pos} <span class="dim">(from ${m.start})</span>` : "–"}</td></tr>` +
+      (open.has(r.rord) ? `<tr class="detail"><td colspan="9">${results(r)}</td></tr>` : ""); }).join("")}
+    ${S.upcoming.map(u => `<tr class="dim"><td>${u.rord}</td><td class="l">${esc(u.name)}${u.exhibition ? '<span class="ex">exhibition</span>' : ""}<div style="font-size:12px">${esc(u.track)}</div></td><td class="l" colspan="7">still to run</td></tr>`).join("")}
+    </tbody></table></div><p class="note">Click a race for the full results.</p>`;
+  el.querySelectorAll("tr.race").forEach(tr => tr.onclick = () => { const k = +tr.dataset.r; open.has(k) ? open.delete(k) : open.add(k); races(); });
+}
+function results(r) {
+  return `<div class="dim" style="margin:0 0 6px">${esc(r.track)} · ${r.laps} laps${r.fastest ? ` · fastest lap ${lap(r.fastest.time)} (${esc(r.fastest.name)})` : ""}${r.makes ? " · makes: " + r.makes.map(m => `${m.make} ${m.points}`).join(", ") : ""}</div>
+    <div class="scroll"><table><thead><tr><th>Pos</th><th>Start</th><th class="l">Driver</th><th class="l">Team</th><th>Laps</th><th>Led</th><th>Points</th><th>Winnings</th><th>Fastest lap</th></tr></thead><tbody>
+    ${r.results.map(x => `<tr class="${x.player ? "me" : ""}"><td>${x.pos}</td><td>${x.start}</td><td class="l">${nm(x)}</td><td class="l">${esc(x.team)}</td><td>${x.down > 0 ? `<span class="dim">−${x.down}</span>` : x.laps}</td><td>${x.led || ""}</td><td>${x.points}</td><td>${money(x.earnings)}</td><td>${lap(x.fastLap)}</td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+function standings() {
+  const el = document.getElementById("body"), rows = [...S.standings];
+  if (!rows.length) { el.innerHTML = `<p class="empty">No races run yet.</p>`; return; }
+  const cols = [["rank", "Pos"], ["name", "Driver", "l"], ["team", "Team", "l"], ["points", "Points"], ["behind", "Behind"], ["starts", "Starts"], ["wins", "Wins"], ["top5", "Top 5"], ["top10", "Top 10"], ["poles", "Poles"], ["lapsLed", "Laps led"], ["avgStart", "Avg start"], ["avgFinish", "Avg finish"], ["earnings", "Winnings"]];
+  const lead = rows[0].points; rows.forEach(r => r.behind = lead - r.points);
+  const low = new Set(["rank", "avgStart", "avgFinish", "behind", "name", "team"]);
+  rows.sort((a, b) => { const x = a[view.sort], y = b[view.sort]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; const c = typeof x === "string" ? x.localeCompare(y) : x - y; return view.asc ? c : -c; });
+  el.innerHTML = `<div class="scroll"><table><thead><tr>${cols.map(([k, n, l]) => `<th data-k="${k}" class="${l || ""}${view.sort === k ? " sorted" + (view.asc ? " asc" : "") : ""}">${n}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map(r => `<tr class="${r.player ? "me" : ""}"><td>${num(r.rank)}${r.champion ? " 🏆" : ""}</td><td class="l">${nm(r)}</td><td class="l">${esc(r.team)}</td><td><b>${r.points}</b></td><td>${r.behind ? "−" + r.behind : "–"}</td><td>${r.starts}</td><td>${r.wins}</td><td>${r.top5}</td><td>${r.top10}</td><td>${r.poles}</td><td>${r.lapsLed}</td><td>${num(r.avgStart)}</td><td>${num(r.avgFinish)}</td><td>${money(r.earnings)}</td></tr>`).join("")}
+    </tbody></table></div>`;
+  el.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { const k = th.dataset.k; view.asc = view.sort === k ? !view.asc : low.has(k); view.sort = k; keep(); standings(); });
+}
+load();
+</script></body></html>

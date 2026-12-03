@@ -81,6 +81,7 @@ export class Assets {
         try {
           for (const d of readdirSync(root, { withFileTypes: true })) {
             if (d.isDirectory()) {
+              if (d.name.toLowerCase() === "game") continue;   // (the 3D textures' folder: tex-replace.mjs)
               for (const f of readdirSync(join(root, d.name))) {
                 const m = /^(?:[a-z0-9_]+?_)?(\d+)[^\\/]*\.png$/i.exec(f);
                 if (m && (/^\d/.test(f) || f.toLowerCase().startsWith(d.name.toLowerCase() + "_"))) add(d.name, m[1], join(root, d.name, f));

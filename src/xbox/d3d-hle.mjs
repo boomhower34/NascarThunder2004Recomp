@@ -38,7 +38,8 @@ const PRIM = ["", "points", "lines", "lineLoop", "lineStrip", "triangles", "tria
 
 // a Map that counts its changes (state() snapshots are rebuilt only after one)
 class GenMap extends Map {
-  constructor() { super(); this.gen = 0; }
+  constructor() { super(); this._gen = 0; this.M = null; this.mi = 0; }
+  get gen() { return this._gen; } set gen(v) { this._gen = v; if (this.M) this.M[this.mi] = v; }   // (mirrored for the recorder's fast path)
   set(k, v) { if (super.get(k) !== v || !super.has(k)) this.gen++; return super.set(k, v); }
   delete(k) { if (super.has(k)) this.gen++; return super.delete(k); }
   clear() { this.gen++; return super.clear(); }
@@ -47,7 +48,9 @@ class GenMap extends Map {
 const COUNT_CALLS = !!process.env.NT04_D3D_COUNTS;
 // D3D setters with a native version in the recompiled code (recomp.mjs nhook ids)
 const NATIVE_SETTERS = { SetStreamSource: 1, SetPalette: 2, SetVertexShaderConstant4: 3, SetVertexShaderConstant1: 4, SetVertexShaderConstant1Fast: 4,
-  SetVertexShaderConstantNotInline: 5, SetVertexShaderConstantNotInlineFast: 5, SetPixelShaderConstant: 6 };
+  SetVertexShaderConstantNotInline: 5, SetVertexShaderConstantNotInlineFast: 5, SetPixelShaderConstant: 6,
+  // draws the recorder's fast path takes when it can (recomp.mjs rec_draw; it declines anything else: this hook then)
+  ...(process.env.NT04_REC_NATIVE === "0" ? {} : { DrawIndexedVertices: 7, DrawVertices: 8 }) };
 export class D3D {
   constructor(game, renderer) {
     this.g = game; this.m = game.mem; this.r = renderer;
@@ -59,11 +62,30 @@ export class D3D {
     this.vsConst = new Float32Array(192 * 4); this.psConst = new Float32Array(32 * 4);
     this.vsDirtyLo = 0; this.vsDirtyHi = 192;          // vertex shader constant registers written since a renderer last looked
     this.transforms = new Map(); this.viewport = { x: 0, y: 0, w: 640, h: 480, minZ: 0, maxZ: 1 };
-    this.vertexShader = 0; this.pixelShader = 0; this.shaders = new Map(); this.nextShader = 0;
+    this.vertexShader = 0; this.pixelShader = 0; this.shaders = new GenMap(); this.nextShader = 0;
     this.immediate = null; this.fence = 0; this.pushOffset = 0; this.frame = 0; this.stats = { draws: 0, prims: 0, frames: 0 };
     this.vblankCallback = 0; this.swapCallback = 0; this.vblanks = 0; this.waits = 0; this.calls = {};
+    this.vpGen = 0; this.M = null; this.MB = 0;
     this.install();
   }
+  // ---------------------------------------------------------------- the recorder's mirror
+  // The state the draw recorder's quick check reads, also written into its state block (gl-remote RecState, words
+  // M + 0..11: vertex shader, pixel shader, render target, depth surface, simple / render state generations, zRemap,
+  // viewport generation, textures 0-3; 13: the shader table's generation), so the recompiled code's fast path (recomp.mjs rec_draw) sees it.
+  mirrorTo(H, base) {
+    this.M = H; this.MB = base; const m = (k, v) => { H[base + k] = v; };
+    m(0, this.vertexShader); m(1, this.pixelShader); m(2, this.renderTarget); m(3, this.depthSurface); m(6, this.zRemap ? 1 : 0); m(7, this.vpGen);
+    this.simple.M = H; this.simple.mi = base + 4; this.simple.gen = this.simple.gen; this.rs.M = H; this.rs.mi = base + 5; this.rs.gen = this.rs.gen;
+    this.shaders.M = H; this.shaders.mi = base + 13; this.shaders.gen = this.shaders.gen;
+    for (let s = 0; s < 4; s++) m(8 + s, this.textures[s]);
+  }
+  get vertexShader() { return this._vs; } set vertexShader(v) { this._vs = v; if (this.M) this.M[this.MB] = v; }
+  get pixelShader() { return this._ps; } set pixelShader(v) { this._ps = v; if (this.M) this.M[this.MB + 1] = v; }
+  get renderTarget() { return this._rt; } set renderTarget(v) { this._rt = v; if (this.M) this.M[this.MB + 2] = v; }
+  get depthSurface() { return this._ds; } set depthSurface(v) { this._ds = v; if (this.M) this.M[this.MB + 3] = v; }
+  get zRemap() { return this._zr; } set zRemap(v) { this._zr = v; if (this.M) this.M[this.MB + 6] = v ? 1 : 0; }
+  get viewport() { return this._vp; } set viewport(v) { this._vp = v; this.vpGen = (this.vpGen + 1) | 0; if (this.M) this.M[this.MB + 7] = this.vpGen; }
+  setTexture(s, v) { this.textures[s] = v; if (this.M) this.M[this.MB + 8 + s] = v; }
   // ---------------------------------------------------------------- shared state
   // Stream sources, palettes and shader constants move into the recompiled module's state block (recomp.mjs NST, at
   // `base` in guest memory `buf`), so its native setters and these hooks write the same place: streams become 16
@@ -241,7 +263,7 @@ export class D3D {
 
     // ------------------------------------------------ streams, textures, palettes
     H("D3DDevice_SetStreamSource", c => { this.setStream(c.arg(0), c.arg(1), c.arg(2)); });
-    H("D3DDevice_SetTexture", c => { this.textures[c.arg(0) & 3] = c.arg(1); });
+    H("D3DDevice_SetTexture", c => { this.setTexture(c.arg(0) & 3, c.arg(1)); });
     // SwitchTexture(method, data, format): a fast texture change written straight into the push buffer
     // (NV097_SET_TEXTURE_OFFSET(stage) = 0x1B00 + stage * 0x40, then the format word). It is turned into a small
     // stand-in texture resource for that stage, so drawing sees the new texture.
@@ -249,7 +271,7 @@ export class D3D {
       const stage = (((c.r[1] & 0x1ffc) - 0x1b00) / 0x40) | 0; if (stage < 0 || stage > 3) return;
       this.switchRes ??= [0, 1, 2, 3].map(() => g.alloc(0x20)); const r = this.switchRes[stage];
       m.w32(r, 0x00040001); m.w32(r + 4, c.r[2]); m.w32(r + 12, c.arg(0)); m.w32(r + 16, 0);
-      this.textures[stage] = r; });
+      this.setTexture(stage, r); });
     H("D3DDevice_SetPalette", c => { this.palettes[c.arg(0) & 3] = c.arg(1); });
 
     // ------------------------------------------------ drawing

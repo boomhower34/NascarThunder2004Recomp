@@ -158,6 +158,10 @@ export function decodeMMAP(buf) {
   return { name, width, height, format, formatName: info.name, rgba };
 }
 
+// A texture's identity by its level-0 bytes (FNV-1a over every byte and the length): gamecode registers the paints it
+// makes by it, the renderer (gl-remote) finds them again when the game uploads that texture
+export function paintSig(u8) { let h = 0x811c9dc5; for (let i = 0; i < u8.length; i++) h = Math.imul(h ^ u8[i], 16777619); return `${u8.length}:${(h >>> 0).toString(16)}`; }
+
 export function encodePNG(width, height, rgba) {
   const raw = Buffer.alloc((width * 4 + 1) * height);
   for (let y = 0; y < height; y++) Buffer.from(rgba.buffer, rgba.byteOffset + y * width * 4, width * 4).copy(raw, y * (width * 4 + 1) + 1);

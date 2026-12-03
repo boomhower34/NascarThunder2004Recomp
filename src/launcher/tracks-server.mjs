@@ -19,6 +19,8 @@
 //                                             (default roster/converted/<name>/) to edit in Blender; { out, files, track, log }
 //   GET  /api/tracks/converted                { root, items: [{ dir, name, files, track }] } (roster/converted/*)
 //   POST /api/tracks/new { ..., from: "converted", converted: <dir> }   a pack with a converted track's three files
+//   GET  /api/tracks/spread                   { default, tracks: { TRID: percent }, list: [{ name, type, trids }] }
+//   POST /api/tracks/spread { default, tracks }   roster/field-spread.json (field-spread.mjs: how far apart the AI races)
 //   POST /api/tracks/objects { source: "game", slot } | { source: "nr2003", folders: [folder] }   an object library
 //                                             (objects-export.mjs) in roster/objects/; { dir, count, objects }
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync } from "node:fs";
@@ -29,6 +31,7 @@ import { openDatabases } from "../game/nascar-db.mjs";
 import { nr2003ToGLTF } from "../tracks/nr2003-gltf.mjs";
 import { exportGameObjects, exportNR2003Objects } from "../tracks/objects-export.mjs";
 import { copyFileSync } from "node:fs";
+import { readSpread } from "../game/field-spread.mjs";
 
 const FILE_RE = /^[\w .()+-]+(\/[\w .()+-]+)*\.(glb|gltf|bin|png|json)$/i;
 
@@ -68,6 +71,16 @@ export function createTracks({ here, data, user = here }) {   // (user: the pres
   return async function handle(req, res, url, { json, body }) {
     const p = url.pathname; if (!p.startsWith("/api/tracks")) return false;
     const q = k => url.searchParams.get(k);
+    if (p === "/api/tracks/spread") {
+      const file = join(user, "roster", "field-spread.json");
+      if (req.method === "POST") { const b = await body(req), tracks = {};
+        for (const [k, v] of Object.entries(b.tracks ?? {})) { const n = Math.round(+v); if (/^\d+$/.test(k) && n >= 0 && n <= 400 && n !== 100) tracks[k] = n; }
+        const d = Math.round(+b.default); mkdirSync(join(user, "roster"), { recursive: true });
+        writeFileSync(file, JSON.stringify({ default: d >= 0 && d <= 400 ? d : 100, tracks }, null, 1)); json(res, 200, { ok: true }); return true; }
+      const byName = new Map(), TY = ["short track", "speedway", "superspeedway", "road course"];
+      for (const t of base().tables.get("TRCK")?.rows ?? []) { const n = txt(t.TRNM, 60); if (!n) continue; const e = byName.get(n) ?? { name: n, type: TY[t.TTYP] ?? "", trids: [] }; e.trids.push(t.TRID); byName.set(n, e); }
+      json(res, 200, { ...readSpread(file), list: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)) }); return true;
+    }
     if (req.method === "GET" && p === "/api/tracks") { const packs = list(); json(res, 200, { root, packs, slots: getSlots(), conflicts: conflicts(packs) }); return true; }
     if (req.method === "POST" && p === "/api/tracks/new") {
       const b = await body(req), slot = Number(b.slot), s = getSlots().find(x => x.slot === slot); if (!s) throw new Error("pick a track");

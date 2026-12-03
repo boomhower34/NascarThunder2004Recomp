@@ -371,6 +371,82 @@ function finishTick() {
 }
 
 const blit = link(compile(gl.VERTEX_SHADER, BLIT_VS), compile(gl.FRAGMENT_SHADER, BLIT_FS), ["p"]);
+// ---- post-processing: the finished 3D picture on its way to the screen (settings in gfx: fxaa, sharpen, bloom,
+// color). Bloom: the bright parts, at a quarter of the size, blurred twice each way and added back; FXAA smooths the
+// edges MSAA leaves (alpha-tested fences, the game's own thin lines); sharpening (contrast adaptive, after AMD's CAS)
+// brings back detail softened by filtering and scaling; colour: the game's own, vivid (saturation and contrast up), or
+// film (a filmic tone curve). The UI is not touched.
+const POST_BRIGHT_FS = `#version 300 es
+precision highp float; in vec2 uv; uniform sampler2D img; uniform vec2 tx; uniform float thr; out vec4 o;
+void main() { vec3 c = 0.25 * (texture(img, uv + tx * vec2(-1, -1)).rgb + texture(img, uv + tx * vec2(1, -1)).rgb + texture(img, uv + tx * vec2(-1, 1)).rgb + texture(img, uv + tx * vec2(1, 1)).rgb);
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); o = vec4(c * smoothstep(thr, thr + 0.25, l), 1.0); }`;
+const POST_BLUR_FS = `#version 300 es
+precision highp float; in vec2 uv; uniform sampler2D img; uniform vec2 dir; out vec4 o;
+void main() { vec3 c = texture(img, uv).rgb * 0.2270270;
+  c += (texture(img, uv + dir * 1.3846154).rgb + texture(img, uv - dir * 1.3846154).rgb) * 0.3162162;
+  c += (texture(img, uv + dir * 3.2307692).rgb + texture(img, uv - dir * 3.2307692).rgb) * 0.0702703; o = vec4(c, 1.0); }`;
+const POST_FS = `#version 300 es
+precision highp float; in vec2 uv; uniform sampler2D img, bloomTex; uniform vec2 tx; uniform int fxaa, color; uniform float sharp, bloom; out vec4 o;
+const vec3 LU = vec3(0.299, 0.587, 0.114);
+vec3 px(vec2 p) { return texture(img, p).rgb; }
+vec3 fxaaAt(vec2 p) {
+  vec3 nw = px(p + vec2(-1, -1) * tx), ne = px(p + vec2(1, -1) * tx), sw = px(p + vec2(-1, 1) * tx), se = px(p + vec2(1, 1) * tx), m = px(p);
+  float lnw = dot(nw, LU), lne = dot(ne, LU), lsw = dot(sw, LU), lse = dot(se, LU), lm = dot(m, LU);
+  float lmin = min(lm, min(min(lnw, lne), min(lsw, lse))), lmax = max(lm, max(max(lnw, lne), max(lsw, lse)));
+  vec2 d = vec2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));
+  float red = max((lnw + lne + lsw + lse) * 0.03125, 1.0 / 128.0), rcp = 1.0 / (min(abs(d.x), abs(d.y)) + red);
+  d = clamp(d * rcp, vec2(-8.0), vec2(8.0)) * tx;
+  vec3 a = 0.5 * (px(p + d * (1.0 / 3.0 - 0.5)) + px(p + d * (2.0 / 3.0 - 0.5)));
+  vec3 b = a * 0.5 + 0.25 * (px(p - d * 0.5) + px(p + d * 0.5));
+  float lb = dot(b, LU); return (lb < lmin || lb > lmax) ? a : b;
+}
+void main() {
+  vec3 c = fxaa == 1 ? fxaaAt(uv) : px(uv);
+  if (sharp > 0.0) {
+    vec3 a = px(uv + vec2(0, -tx.y)), b = px(uv + vec2(-tx.x, 0)), d = px(uv + vec2(tx.x, 0)), e = px(uv + vec2(0, tx.y));
+    vec3 mn = min(c, min(min(a, b), min(d, e))), mx = max(c, max(max(a, b), max(d, e)));
+    vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0)), w = -amp / mix(8.0, 5.0, sharp);
+    c = clamp((c + (a + b + d + e) * w) / (1.0 + 4.0 * w), 0.0, 1.0);
+  }
+  if (bloom > 0.0) c += texture(bloomTex, uv).rgb * bloom;
+  if (color == 1) { float l = dot(c, LU); c = mix(vec3(l), c, 1.22); c = (c - 0.5) * 1.07 + 0.5; }
+  else if (color == 2) { vec3 x = c * 1.3; c = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); float l = dot(c, LU); c = mix(vec3(l), c, 1.1); }
+  o = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+const postProg = link(compile(gl.VERTEX_SHADER, BLIT_VS), compile(gl.FRAGMENT_SHADER, POST_FS), ["p"]);
+const brightProg = link(compile(gl.VERTEX_SHADER, BLIT_VS), compile(gl.FRAGMENT_SHADER, POST_BRIGHT_FS), ["p"]);
+const blurProg = link(compile(gl.VERTEX_SHADER, BLIT_VS), compile(gl.FRAGMENT_SHADER, POST_BLUR_FS), ["p"]);
+const post = { w: 0, h: 0, tex: [], fbo: [] };
+const postOn = () => !!(gfx.fxaa || gfx.sharpen > 0 || gfx.bloom > 0 || gfx.color);
+// the 3D picture (target t) drawn with the post-processing into the current framebuffer at viewport vp
+function postDraw(t, vp) {
+  const bl = Math.max(0, Math.min(100, gfx.bloom | 0)) / 100;
+  gl.bindVertexArray(blitVao); gl.activeTexture(gl.TEXTURE0); gl.bindSampler(0, null); gl.bindSampler(1, null);
+  if (bl > 0) {
+    const w = Math.max(1, t.sw >> 2), h = Math.max(1, t.sh >> 2);
+    if (post.w !== w || post.h !== h) {
+      for (let i = 0; i < 2; i++) { if (!post.tex[i]) { post.tex[i] = gl.createTexture(); post.fbo[i] = gl.createFramebuffer(); }
+        gl.bindTexture(gl.TEXTURE_2D, post.tex[i]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, post.fbo[i]); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, post.tex[i], 0); }
+      post.w = w; post.h = h;
+    }
+    gl.viewport(0, 0, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, post.fbo[0]); gl.useProgram(brightProg.p); gl.uniform1i(brightProg.u.uFlip, 0); gl.uniform1i(brightProg.u.img, 0);
+    gl.uniform2f(brightProg.u.tx, 1 / t.sw, 1 / t.sh); gl.uniform1f(brightProg.u.thr, 0.62); gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.useProgram(blurProg.p); gl.uniform1i(blurProg.u.uFlip, 0); gl.uniform1i(blurProg.u.img, 0);
+    for (let pass = 0; pass < 2; pass++) for (const [from, to, dx, dy] of [[0, 1, 1, 0], [1, 0, 0, 1]]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, post.fbo[to]); gl.bindTexture(gl.TEXTURE_2D, post.tex[from]); gl.uniform2f(blurProg.u.dir, dx * (1 + pass) / w, dy * (1 + pass) / h); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+  gl.useProgram(postProg.p); gl.uniform1i(postProg.u.uFlip, 0); gl.uniform1i(postProg.u.img, 0); gl.uniform1i(postProg.u.bloomTex, 1);
+  gl.uniform2f(postProg.u.tx, 1 / t.sw, 1 / t.sh); gl.uniform1i(postProg.u.fxaa, gfx.fxaa ? 1 : 0); gl.uniform1i(postProg.u.color, gfx.color | 0);
+  gl.uniform1f(postProg.u.sharp, Math.max(0, Math.min(100, gfx.sharpen | 0)) / 100); gl.uniform1f(postProg.u.bloom, bl * 0.9);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bl > 0 ? post.tex[0] : blank); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.tex);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.useProgram(blit.p); gl.uniform1i(blit.u.img, 0);
+}
 // the loading bar (gl-remote OP_BLIT): part of an image copied into the picture on screen, pixel for pixel
 const BAR_VS = `#version 300 es
 in vec2 p; uniform vec2 uScale; out vec2 uv;
@@ -410,9 +486,10 @@ const blank = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, blank); gl.texIm
 //          when the view is no larger; a sharper picture on a big screen)
 //   af:    texture filtering: 0 off (the game's textures without mipmaps, as before), 1 trilinear (mipmaps made here),
 //          2 / 4 / 8 / 16 anisotropic (with mipmaps; capped at the GPU's maximum)
+//   fxaa, sharpen, bloom, color: the finished 3D picture's touches (post-processing, postDraw below)
 const afExt = gl.getExtension("EXT_texture_filter_anisotropic");
 const GFX_MAX = { samples: gl.getParameter(gl.MAX_SAMPLES) | 0, af: afExt ? gl.getParameter(afExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1 };
-const gfx = { aa: 0, scale: 1, af: 0 };
+const gfx = { aa: 0, scale: 1, af: 0, fxaa: 0, sharpen: 0, bloom: 0, color: 0 };   // (post: fxaa 0 / 1, sharpen and bloom 0..100, color 0 game / 1 vivid / 2 film)
 try { Object.assign(gfx, JSON.parse(localStorage.getItem("nt04.gfx")) ?? {}); } catch {}
 const gfxSamples = () => { const n = Math.min(gfx.aa | 0, GFX_MAX.samples); return n >= 2 ? n : 0; };
 const gfxScale = () => Math.max(1, Math.min(4, gfx.scale | 0));
@@ -491,6 +568,22 @@ const PAL_FS = `#version 300 es
 precision highp float; uniform highp usampler2D idx; uniform sampler2D pal; out vec4 o;
 void main() { uint i = texelFetch(idx, ivec2(gl_FragCoord.xy), 0).r; o = texelFetch(pal, ivec2(int(i), 0), 0); }`;
 let palProg = null, palIdxTex = null, palPalTex = null, palFbo = null;
+// The game window (native/window-host.mjs) hands decoded pixels: a 2048 x 2048 picture is 16 MB, one upload of which
+// held the drawing thread long enough to be seen in the car select. It goes up into a texture of its own about 2 MB
+// per frame instead, and takes the small one's place when complete (the small picture shows until then).
+function hdUpload(id, t, gen, bm) {
+  const w = bm.width, h = bm.height, rows = Math.max(16, (2097152 / (w * 4)) | 0), nt = gl.createTexture(); let y = 0;
+  stateReset(); gl.bindTexture(gl.TEXTURE_2D, nt); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); stateReset();
+  const next = () => {
+    if (textures.get(id) !== t || t.gen !== gen) { gl.deleteTexture(nt); return; }   // (replaced or freed meanwhile)
+    const n = Math.min(rows, h - y);
+    stateReset(); gl.bindTexture(gl.TEXTURE_2D, nt); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, w, n, gl.RGBA, gl.UNSIGNED_BYTE, bm.data.subarray(y * w * 4, (y + n) * w * 4)); stateReset();
+    if ((y += n) < h) { requestAnimationFrame(next); return; }
+    nt.gen = t.gen; nt.mip = false; nt.hd = true; textures.set(id, nt); gl.deleteTexture(t);
+  };
+  next();
+}
 function palExpand(t, w, h, idx) {
   gl.disable(gl.SCISSOR_TEST); S.sci = null; gl.disable(gl.STENCIL_TEST); S.stn = 0;
   if (!palProg) {
@@ -525,14 +618,23 @@ function resource(r, blob) {
     case "buf": { let b = buffers.get(r.id); if (!b) { b = gl.createBuffer(); buffers.set(r.id, b); }
       const target = r.index ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER; if (r.index) gl.bindVertexArray(null);
       gl.bindBuffer(target, b); gl.bufferData(target, blob(r.blob), gl.STATIC_DRAW); break; }
+    case "texpng": {                             // a full-size paint (gamecode hdRegister) for the texture just uploaded small:
+      const t = textures.get(r.id); if (!t) break; const gen = t.gen;   // decoded by the browser off this thread, then put in its place
+      createImageBitmap(new Blob([blob(r.blob).slice()], { type: "image/png" }), { premultiplyAlpha: "none", colorSpaceConversion: "none" }).then(bm => {
+        if (textures.get(r.id) !== t || t.gen !== gen) { bm.close(); return; }   // (replaced or freed meanwhile)
+        if (bm.data) { hdUpload(r.id, t, gen, bm); return; }   // (the game window: pixels here, uploaded a slice per frame)
+        stateReset(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bm); bm.close(); t.mip = false; t.hd = true; stateReset();
+      }).catch(() => {});
+      break; }
     case "tex": { let t = textures.get(r.id); if (!t) { t = gl.createTexture(); textures.set(r.id, t); }
-      gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      t.gen = (t.gen | 0) + 1; gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, r.w, r.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, blob(r.blob)); t.mip = false; break; }   // (mipmaps made at the next use: draw)
     case "texp8": {                              // paletted texture: indices + BGRA palette, expanded here
       const idx = blob(r.blob), pb = blob(r.pal), n = r.w * r.h;
       for (let i = 0; i < 256; i++) { const o = i * 4; pal32[i] = o + 3 < pb.length ? (pb[o + 2] | (pb[o + 1] << 8) | (pb[o] << 16) | (pb[o + 3] << 24)) >>> 0 : 0; }
       let t = textures.get(r.id); if (!t) { t = gl.createTexture(); textures.set(r.id, t); }
-      t.mip = false; if (palGPU) { palExpand(t, r.w, r.h, idx); break; }
+      t.gen = (t.gen | 0) + 1; t.mip = false; if (palGPU) { palExpand(t, r.w, r.h, idx); break; }
       if (texScratch.length < n) texScratch = new Uint32Array(n);
       for (let i = 0; i < n; i++) texScratch[i] = pal32[idx[i]];
       gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -566,6 +668,15 @@ const S = { fbo: null, vp0: 0, vp1: 0, vp2: 0, vp3: 0, prog: null, unit: -1, tex
 // camera looking back into a 182 x 60 viewport at the top of the back buffer; its programs leave positions in screen
 // space (so the GL viewport is the whole target), and without a box everything of that pass outside the strip
 // covered the picture: the view seemed to turn round whenever the mirror was on.
+// Wide picture (F3): the 3D picture is stretched across the whole 16:9 view while the UI keeps its own proportions, so
+// a view inset into the picture (the race's rear-view mirror, 227, 37, 182 x 60) no longer sits in the frame the HUD
+// draws for it: stretched it reaches past both sides. It is drawn into a target of its own instead (the scene behind
+// it, in the main picture, then is whole) and put in show() where the UI's frame for it is in the wide layout.
+function insetTarget(id, w, h, vp) {
+  if (stretch43 || !vp || !lastBack || lastBack.id !== id) return null;
+  const main = targets.get(id); if (!main || !scissorFor(vp[0], vp[1], vp[2], vp[3], main)) return null;
+  const t = target(id + ":inset", w, h); t.inset = true; (t.rects ??= new Set()).add(vp.join(",")); return t;
+}
 function scissorFor(x, y, w, h, t) {
   if (!(w > 0 && h > 0)) return null;
   const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y)), x1 = Math.min(t.w, Math.ceil(x + w)), y1 = Math.min(t.h, Math.ceil(y + h));
@@ -666,18 +777,23 @@ function drawSame(d) {
   if (tmpVao) { gl.deleteVertexArray(tmpVao); tmpVao = null; S.vao = undefined; }
   stats.draws++;
 }
-function draw(d) {
-  sameOk = false;
-  // the draw's vertex constants first: they are incremental state, kept even when this draw is skipped
+// a draw's vertex constants into the kept set: they are incremental state (a frame sends only the registers that
+// changed), so a draw that is not made still has to leave them (skipDraws: without this the sparks' and exhaust
+// fire's matrices, sent once, went stale and the particles were drawn in the wrong place)
+function keepConsts(d) {
   for (let k = 0; k < d.nc; k++) {
     const st = d.cStart[k], n = d.cN[k] * 4, src = d.cSrc, o = d.cOff[k], dst = st * 4;
     for (let i = 0; i < n; i++) consts[dst + i] = src[o + i];
     constsChanged(st, st + d.cN[k]);
   }
+}
+function draw(d) {
+  sameOk = false;
+  keepConsts(d);   // (first: kept even when this draw is skipped)
   const prog = programFor(d.vs, d.ps); if (!prog) return;
   if (d.mode < 0) return;
   if (d.ib && !buffers.has(d.ib)) return;
-  const t = target(d.rtId, d.rtW, d.rtH), L = prog.last, k = t.k;
+  const t = insetTarget(d.rtId, d.rtW, d.rtH, [d.vp0, d.vp1, d.vp2, d.vp3]) ?? target(d.rtId, d.rtW, d.rtH), L = prog.last, k = t.k;
   if (S.prog !== prog) { gl.useProgram(prog.p); S.prog = prog;   // (before the textures: their size uniforms are the program's)
     if (!prog.samplersSet) { gl.uniform1i(prog.u.t0, 0); gl.uniform1i(prog.u.t1, 1); gl.uniform1i(prog.u.t2, 2); gl.uniform1i(prog.u.t3, 3); prog.samplersSet = true; } }
   // (textures first: resolving a target the draw samples binds framebuffers)
@@ -748,7 +864,9 @@ function draw(d) {
 }
 function clear(c) {
   sameOk = false;
-  const t = target(c.rt.id, c.rt.w, c.rt.h); gl.bindFramebuffer(gl.FRAMEBUFFER, t.draw); gl.viewport(0, 0, t.sw, t.sh); t.dirty = true;
+  const t = insetTarget(c.rt.id, c.rt.w, c.rt.h, c.vp) ?? target(c.rt.id, c.rt.w, c.rt.h); gl.bindFramebuffer(gl.FRAMEBUFFER, t.draw); gl.viewport(0, 0, t.sw, t.sh); t.dirty = true;
+  const insetOfFull = !t.inset && !(c.vp && scissorFor(c.vp[0], c.vp[1], c.vp[2], c.vp[3], t)) ? targets.get(c.rt.id + ":inset") : null;
+  if (insetOfFull) insetOfFull.rects = new Set();   // (a new frame: last frame's inset views go)
   let bits = 0;
   if (c.flags & 0xf0) { const x = c.color >>> 0; gl.colorMask(true, true, true, true); gl.clearColor(((x >> 16) & 255) / 255, ((x >> 8) & 255) / 255, (x & 255) / 255, (x >>> 24) / 255); bits |= gl.COLOR_BUFFER_BIT; }
   if (c.flags & 1) { gl.depthMask(true); gl.clearDepth(c.z); bits |= gl.DEPTH_BUFFER_BIT; }
@@ -756,6 +874,8 @@ function clear(c) {
   const full = !(c.vp && scissorFor(c.vp[0], c.vp[1], c.vp[2], c.vp[3], t));
   if (full && bits) { gl.clearStencil(0); gl.stencilMask(0xff); bits |= gl.STENCIL_BUFFER_BIT; t.masks = null; }   // (the inset masks of the last frame go)
   if (bits) { const sc = c.vp && scissorFor(c.vp[0], c.vp[1], c.vp[2], c.vp[3], t); if (sc) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...sc); } gl.clear(bits); if (sc) gl.disable(gl.SCISSOR_TEST); }
+  // (the inset views' own target is cleared with the picture: the mirror counts on the frame's clear of its depth)
+  if (bits && insetOfFull && insetOfFull.w === t.w && insetOfFull.h === t.h) { gl.bindFramebuffer(gl.FRAMEBUFFER, insetOfFull.draw); gl.viewport(0, 0, insetOfFull.sw, insetOfFull.sh); gl.clear(bits); gl.bindFramebuffer(gl.FRAMEBUFFER, t.draw); gl.viewport(0, 0, t.sw, t.sh); }
   // a front-end car preview (NT04_PREVIEW): the UI drawn before the car object goes into the back buffer first, so
   // the car lands on the menu background as in the game (the rest of the UI is drawn over the picture in show)
   if (uiSplit > 0 && showUI && (c.flags & 0xf0) && lastBack && lastBack.id === c.rt.id) { gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); drawUI(0, uiSplit); }
@@ -806,8 +926,19 @@ function show() {
     // so that at 0.92 about the centre it is exactly the mirror's viewport (227, 37, 182 x 60); with the 3D shrunk
     // like the UI the mirror sat outside its frame. (The garage behind the career menus reaches both sides too.)
     // (stretch43: nothing to set, the whole view)
-    gl.bindTexture(gl.TEXTURE_2D, bb.tex); gl.uniform1i(blit.u.uFlip, 0); gl.uniform1i(blit.u.uPremul, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (postOn() && !fit43) postDraw(bb, [0, 0, canvas.width, canvas.height]);
+    else { gl.bindTexture(gl.TEXTURE_2D, bb.tex); gl.uniform1i(blit.u.uFlip, 0); gl.uniform1i(blit.u.uPremul, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
     gl.viewport(0, 0, canvas.width, canvas.height);
+    // the wide picture's inset views (insetTarget), each where the UI's 4:3 frame is in the wide layout
+    const it = !stretch43 && !fit43 && targets.get(lastBack.id + ":inset");
+    if (it?.rects?.size && it.w === bb.w && it.h === bb.h) {
+      resolve(it); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, it.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      const U = uiSize[0] || 854, V = uiSize[1] || 480, w43 = V * 4 / 3 / TV_SCALE, h43 = V / TV_SCALE;
+      const sx = x => ((U - w43) / 2 + x / bb.w * w43) / U * canvas.width, sy = y => ((V - h43) / 2 + y / bb.h * h43) / V * canvas.height;
+      for (const r of it.rects) { const [x, y, w, h] = r.split(",").map(Number), k = it.k;
+        gl.blitFramebuffer(x * k, (it.h - y - h) * k, (x + w) * k, (it.h - y) * k, Math.round(sx(x)), Math.round(canvas.height - sy(y + h)), Math.round(sx(x + w)), Math.round(canvas.height - sy(y)), gl.COLOR_BUFFER_BIT, gl.LINEAR); }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.useProgram(blit.p); gl.bindVertexArray(blitVao);
+    }
   }
   if (uiBatches.length && showUI) drawUI(uiSplit, uiBatches.length);
   stateReset();
@@ -865,15 +996,16 @@ function frameMessage2(buf) {
   const dv = new DataView(buf), jl = dv.getUint32(4, true), json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, jl)));
   const wOff = (8 + jl + 3) & ~3, nw = dv.getUint32(wOff, true), W = new Int32Array(buf, wOff + 4, nw), F = new Float32Array(buf, wOff + 4, nw);
   const bOff = wOff + 4 + nw * 4, blob = i => new Uint8Array(buf, bOff + json.blobs[i][0], json.blobs[i][1]);
-  fit43 = !!json.fit43;
+  fit43 = !!json.fit43; const skip = skipDraws && !json.hold;   // (held frames, the loading screen's fade, are always drawn)
+  if (skip) stats.skipped = (stats.skipped | 0) + 1;
   for (const r of json.res) { const t = profT(); try { resource(r, blob); } catch (e) { stats.errors++; if (stats.errors < 5) console.error(e); }
     const x = prof.res[r.op] ??= { n: 0, ms: 0 }; x.n++; x.ms += profT() - t; }
   for (let p = 0; p < nw;) {
     const op = W[p++];
     try {
-      if (op === 3) { present({ rt: { id: W[p], w: W[p + 1], h: W[p + 2] } }); p += 3; }
-      else if (op === 4) { frontBlit(W[p], W[p + 1], W[p + 2], W[p + 3], W[p + 4], W[p + 5], W[p + 6]); p += 7; }
-      else if (op === 2) { clear({ rt: { id: W[p], w: W[p + 1], h: W[p + 2] }, flags: W[p + 3] >>> 0, color: W[p + 4] >>> 0, z: F[p + 5], vp: [F[p + 6], F[p + 7], F[p + 8], F[p + 9]] }); p += 10; }
+      if (op === 3) { if (!skip) present({ rt: { id: W[p], w: W[p + 1], h: W[p + 2] } }); p += 3; }
+      else if (op === 4) { if (!skip) frontBlit(W[p], W[p + 1], W[p + 2], W[p + 3], W[p + 4], W[p + 5], W[p + 6]); p += 7; }
+      else if (op === 2) { if (skip) { p += 10; continue; } clear({ rt: { id: W[p], w: W[p + 1], h: W[p + 2] }, flags: W[p + 3] >>> 0, color: W[p + 4] >>> 0, z: F[p + 5], vp: [F[p + 6], F[p + 7], F[p + 8], F[p + 9]] }); p += 10; }
       else if (op === 1) {
         const d = D;
         d.mode = PRIM_MODES[W[p]] ?? -1; d.count = W[p + 1]; d.ib = W[p + 2]; d.vs = W[p + 3]; d.rtId = W[p + 4]; d.rtW = W[p + 5]; d.rtH = W[p + 6];
@@ -890,7 +1022,7 @@ function frameMessage2(buf) {
           d.tId[k] = W[p + 1]; d.tW[k] = W[p + 2]; d.tH[k] = W[p + 3]; d.tLin[k] = W[p + 4] ? 1 : 0; d.tS[k] = W[p + 5] & 0xffffff;
         }
         d.vkey = layoutKey(d);
-        draw(d);
+        if (!skip) draw(d); else { keepConsts(d); sameOk = false; }
       } else if (op === 5) {
         // OP_DRAW_SAME: the previous draw's state with new geometry and constants (D keeps the rest)
         const d = D; d.mode = PRIM_MODES[W[p]] ?? -1; d.count = W[p + 1]; d.ib = W[p + 2]; p += 3;
@@ -898,7 +1030,7 @@ function frameMessage2(buf) {
         const nr = W[p++]; d.nc = nr; d.cSrc = F;
         for (let i = 0; i < nr; i++) { d.cStart[i] = W[p]; d.cN[i] = W[p + 1]; p += 2; d.cOff[i] = p; p += d.cN[i] * 4; }
         d.vkey = layoutKey(d);
-        drawSame(d);
+        if (!skip) drawSame(d); else { keepConsts(d); sameOk = false; }
       } else break;
     } catch (e) { stats.errors++; if (stats.errors < 5) console.error(e); if (op !== 1) break; }
   }
@@ -1057,12 +1189,19 @@ function hitchCheck(now) {
   try { ws.send(JSON.stringify({ t: "hitch", gap: Math.round(gap), text, frame: frameNo })); } catch {}
   console.warn(`hitch ${gap.toFixed(0)} ms: ${text}`);
 }
+// Behind (the drawing of a frame takes longer than the game makes one: a heavy spot with a high render scale and
+// antialiasing): the older of the waiting frames only bring their resources up to date and are not drawn, only the
+// newest is. Drawing every one of them made a backlog that froze the picture for seconds (Lowe's turn 4, 5 s).
+let skipDraws = false;
 function paceTick() {
   requestAnimationFrame(paceTick); lastTick = performance.now(); hitchCheck(lastTick);
   if (!frameQueue.length) { stats.empty++; return; }
   if (lastTick < holdUntil) return;
   let n = frameQueue.length > 2 ? frameQueue.length - 1 : 1; stats.queued += frameQueue.length;
-  while (n > 0 && frameQueue.length) { const d = frameQueue.shift(); if (d.ui) { uiMessage(d.ui); continue; } n--; playFrame(d); if (holdUntil > performance.now()) break; }
+  while (n > 0 && frameQueue.length) { const d = frameQueue.shift(); if (d.ui) { uiMessage(d.ui); continue; } n--;
+    skipDraws = frameQueue.some(x => !x.ui);   // (a newer frame waits: this one is not drawn)
+    try { playFrame(d); } finally { skipDraws = false; }
+    if (holdUntil > performance.now()) break; }
   while (frameQueue.length && frameQueue[0].ui) uiMessage(frameQueue.shift().ui);
 }
 // a UI message arriving while 3D frames still wait in the queue is applied in order with them: entering a career race
@@ -1083,7 +1222,7 @@ function connect() {
     const kind = new DataView(e.data).getUint32(0, true);
     if (kind === 0x55495549) { if (frameQueue.length) frameQueue.push({ ui: e.data }); else uiMessage(e.data); }   // "IUIU": UI overlay (in order with queued frames)
     else if (kind === 0x44554149) audioMessage(e.data);               // "IAUD": mixed game audio
-    else if (PACE && performance.now() - lastTick < 100) frameQueue.push(e.data);
+    else if (PACE && (performance.now() - lastTick < 100 || location.host === "window")) frameQueue.push(e.data);   // (the game window's animation frames never stop: always queued, so a backlog is skipped through, paceTick)
     else { while (frameQueue.length) playItem(frameQueue.shift()); playFrame(e.data); }   // (no animation frames: hidden tab, or a browser without them)
   };
   ws.onclose = () => { if (movie) endMovie(null); status.textContent = replaced ? "another page took over the game — click here to play in this one" : "disconnected — retrying"; frameQueue.length = 0; dropVaos(); programs.clear(); specProgs.clear(); specFS.clear(); buffers.clear(); textures.clear(); pstates.clear(); psKeys.clear(); psHash.clear(); for (const q of progList) q.last.ps = -1;   /* (programs built ahead outlive the connection: pixel state ids start over) */ uiTextures.clear(); uiVideosStop(); uiBatches = []; if (!replaced) setTimeout(connect, 1000); };
@@ -1415,6 +1554,17 @@ if (wheelUI) {
   };
   tick();
 }
+
+// settings changed elsewhere: another tab of this browser, or the controls page for the game window (main.mjs
+// /controls, through window-host.mjs setStore): taken up at once
+addEventListener("storage", e => {
+  const v = k => { try { return JSON.parse(e.newValue ?? "null"); } catch { return null; } };
+  if (e.key === "nt04.wheels") wheelProfiles = v() ?? {};
+  else if (e.key === "nt04.keys") keyMap = v() ?? DEFAULT_KEYS;
+  else if (e.key === "nt04.boardButton") boardButton = e.newValue != null && Number.isInteger(+e.newValue) ? +e.newValue : 11;
+  else if (e.key === "nt04.gfx") { const g = v() ?? {}; for (const k of ["aa", "scale", "af", "fxaa", "sharpen", "bloom", "color"]) if (g[k] !== undefined && g[k] !== gfx[k]) setGfx(k, g[k]); }
+  else if (e.key === "nt04.audio") { const a = v(); if (a) { volume = a.volume ?? volume; muted = !!a.muted; if (again) again.gain.value = muted ? 0 : volume * volume; } }
+});
 
 // player 1: keyboard + first gamepad
 function padState() {

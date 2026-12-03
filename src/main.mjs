@@ -16,6 +16,8 @@
 //   the page plays it with Web Audio (it starts after the first key press or click: browsers block autoplay).
 // Terminal: arrows / Enter / Esc / S = menu presses, P = screenshot of the UI layer, Q / Ctrl+C = quit.
 
+import { openAppWindow } from "./launcher/app-window.mjs";
+import { stallProfiler } from "./game/stall-prof.mjs";
 import "./cpu/v8-tuning.mjs";                       // first: V8 tier-up settings before any game code runs
 import { Worker } from "node:worker_threads";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
@@ -24,6 +26,8 @@ import { fileURLToPath } from "node:url";
 import { openScreen } from "./game/uis-run.mjs";
 import { formatSession } from "./game/qualifying.mjs";
 import { formatReport, loadReports } from "./game/silly-season.mjs";
+import { driverStats, saveDriverStats } from "./game/driver-stats.mjs";
+import { historyData, saveHistory } from "./game/career-history.mjs";
 import { Canvas, renderScreen, W, H } from "./game/uis-render.mjs";
 import { RemoteRenderer } from "./render/gl-remote.mjs";
 import os from "node:os";
@@ -32,6 +36,8 @@ import { toInt16 } from "./xbox/audio-mix.mjs";
 import { BUTTON } from "./xbox/xinput-hle.mjs";
 import { RaceBot } from "./game/race-bot.mjs";
 import { createRaceHud } from "./game/race-hud.mjs";
+import { createFieldSpread } from "./game/field-spread.mjs";
+import { userRoot } from "./game/nt04-config.mjs";
 import { readTerfEntry } from "./game/terf.mjs";
 import * as fsMod from "node:fs";
 import { createHash } from "node:crypto";
@@ -85,6 +91,8 @@ if (g && (netHost || netJoin)) {
   }
 }
 if (g) g.onSillySeason = r => console.log(`silly season ${r.year}: ${r.events.length} change(s); see /silly-season`);
+// the Drivers page's snapshot for the launcher (<save>/drivers.json): whenever a season / career is loaded or saved
+if (g) g.onSaveDb = () => { if (g.saveDir && g.db) { saveDriverStats(g.saveDir, g.db); saveHistory(g.saveDir, g.db); } };
 if (g) g.onQualifying = s => console.log(`qualifying: ${s.entrants} entrants, ${s.starters.length} start; DNQ: ${s.results.filter(r => r.dnq).map(r => r.name).join(", ") || "none"}`);
 // the 3D stream's packing runs on its own thread when there are cores to spare (on a 2-core machine the extra thread
 // competes with the emulator and was slower); NT04_GL_WORKER=1 / 0 forces it
@@ -186,14 +194,22 @@ function movieEntry(file, index) {
 // with the server's side of the same moment: its longest steps and loop gaps of the last 2 s, frames sent and
 // skipped for want of an acknowledgement, the screens up.
 const recent = [];                               // [time, step ms, gap since the previous step ms]
-let lastStepEnd = 0;
+let lastStepEnd = 0, stallAt = 0, lateAt = 0;
+const stallProf = stallProfiler(join(here, "..", "logs", "stalls.log"));   // (what a long step was doing: logs/stalls.log)
+// garbage collections (for the late-frame lines in stalls.log: how much of a gap was the collector)
+const gcs = [];
+try { new PerformanceObserver(l => { for (const e of l.getEntries()) { gcs.push([e.startTime, e.duration]); if (gcs.length > 200) gcs.shift(); } }).observe({ entryTypes: ["gc"] }); } catch {}
+const gcSince = t => gcs.reduce((a, [s, d]) => s + d >= t ? a + d : a, 0);
 function logHitch(msg) {
   const now = performance.now(), r = recent.filter(([t]) => t > now - 2000), top = k => r.map(x => x[k]).sort((a, b) => b - a).slice(0, 3).map(v => v.toFixed(0)).join("/");
-  const d = remote?.diag ?? {}, line = `${new Date().toISOString()} hitch ${msg.gap | 0} ms (page frame ${msg.frame | 0}) | page: ${String(msg.text ?? "").slice(0, 400)} | server: steps ${top(1)} ms, loop gaps ${top(2)} ms, sent ${d.sent ?? "-"} skipped ${d.noCredit ?? "-"} this second, screens ${vm.screens.map(x => x.group + "/" + x.screen).join(" ")}`;
+  const d = remote?.diag ?? {}, line = `${new Date().toISOString()} hitch ${msg.gap | 0} ms (${gameWindow ? "window" : "page"} frame ${msg.frame | 0}) | page: ${String(msg.text ?? "").slice(0, 400)} | server: steps ${top(1)} ms, loop gaps ${top(2)} ms, sent ${d.sent ?? "-"} skipped ${d.noCredit ?? "-"} this second, screens ${vm.screens.map(x => x.group + "/" + x.screen).join(" ")}`;
   try { mkdirSync(join(here, "..", "logs"), { recursive: true }); appendFileSync(join(here, "..", "logs", "hitches.log"), line + "\n"); } catch {}
 }
 function step() {
-  const t0 = performance.now(); try { step0(); } finally { const t1 = performance.now(); recent.push([t1, t1 - t0, lastStepEnd ? t0 - lastStepEnd : 0]); lastStepEnd = t1; while (recent.length > 300) recent.shift(); }
+  const t0 = performance.now(); try { step0(); } finally { const t1 = performance.now(); recent.push([t1, t1 - t0, lastStepEnd ? t0 - lastStepEnd : 0]); lastStepEnd = t1; while (recent.length > 300) recent.shift();
+    // (the game's own long steps: the picture stands still while the page keeps drawing, so the page sees no hitch)
+    if (t1 - t0 > 100 && client && t1 - stallAt > 500) { stallAt = t1; logHitch({ gap: t1 - t0, frame: 0, text: `game step ${(t1 - t0).toFixed(0)} ms` });
+      if (t1 - t0 > 250) stallProf?.stall(t1 - t0, `screens ${vm.screens.map(x => x.group + "/" + x.screen).join(" ")}`); } }
 }
 function step0() {
   if (movieGate()) return;
@@ -216,7 +232,7 @@ function step0() {
   if (client && g?.pads) sendRumble();
   if (client && hud && frames % 2 === 0) sendRace();   // (line crossings timed to 33 ms; a message goes out every ~450 ms)
   else if (!client && audioParts.length > 4) audioParts.length = 0;
-  if (g?.mem) { hudStartFix(); tyreDiag(); }
+  if (g?.mem) { hudStartFix(); tyreDiag(); fieldSpread?.tick(); }
 }
 // controller rumble the game set (XInputSetState, kept per pad by xinput-hle.mjs) -> the page's gamepads
 const rumbleSent = ["0,0", "0,0", "0,0", "0,0"];
@@ -248,7 +264,12 @@ function loop() {
   if (timerAsk) { overshoot.push(now - timerAsk); timerAsk = 0; if (overshoot.length > 30) overshoot.shift();
     if (!process.env.NT04_TIMER && overshoot.length >= 10) { const s = [...overshoot].sort((a, b) => a - b), med = s[s.length >> 1]; coarse = med > 3 ? true : med < 1 ? false : coarse; } }
   if (now >= next) {
-    if (now - next > 8 && now - next < 1000) lateFrames++;
+    if (now - next > 8 && now - next < 1000) { lateFrames++;
+      // a frame that started late though the game's own step was short: what ran in between (logs/stalls.log, "late
+      // frame": the profile of the time since the last step ended; at most one every 3 s)
+      if (now - next > 12 && client && now - lateAt > 3000 && lastStepEnd) { lateAt = now; const gap = now - lastStepEnd;
+        const what = `late frame: started ${(now - next).toFixed(0)} ms late, ${gap.toFixed(0)} ms since the last step ended, of it garbage collection ${gcSince(lastStepEnd).toFixed(0)} ms, ${coarse ? "coarse" : "fine"} timer`;
+        if (stallProf) stallProf.stall(gap, what); else if (now - next > 30) logHitch({ gap, frame: 0, text: what }); } }
     // behind real time: run frames back to back to catch up (menu frames are cheap, and the game's sound stays
     // continuous); only a lag of over a second (slow races, long loads) is given up
     const s0 = performance.now(); step(); const sd = performance.now() - s0; if (sd > stepMax) stepMax = sd; next += (step.periods ?? 1) * vm.frameMs; if (now - next > 1000) next = now; prefetched = false;   // (a frame may queue new code)
@@ -282,6 +303,8 @@ if (g) g.onLiveTick = () => { if (!client || !g.dsound) return; audioParts.push(
 // the live leaderboard / points standings (race-hud.mjs) on game time (frames x frame length), so gaps stay right when
 // the emulator runs behind real time
 const hud = g?.mem && g?.db ? createRaceHud(g) : null;
+// how far apart the AI field races, per track (field-spread.mjs; the launcher's Tracks tab)
+const fieldSpread = g?.mem ? createFieldSpread(g, join(userRoot(dataDir), "roster")) : null;
 // Diagnostics (user report: "Tires Worn" on screen as a race / qualifying starts): when the player's tyre or fuel
 // message state (0x2B7530 / 0x2B7531, HUD 0x70A80) changes, and for the first second of every session, the tyres and
 // fuel go to logs/tyres.log in the project folder (one line each; the file is kept under 1 MB)
@@ -343,36 +366,22 @@ function sendInfo() {
 }
 
 // ---------------------------------------------------------------- page, client script, live connection
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>NASCAR Thunder 2004</title>
-<style>html,body{margin:0;height:100%;background:#000;color:#aaa;font:13px system-ui,sans-serif}
-body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
-#view{width:min(100vw,calc((100vh - 60px)*${W}/${H}));aspect-ratio:${W}/${H};background:#111}
-details{max-width:900px;width:100%} textarea{width:100%;height:220px;background:#111;color:#ccc;font:12px monospace}
-#bar{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}</style></head><body>
-<canvas id="view" width="${W * 2}" height="${H * 2}"></canvas>
-<div id="bar"><span>Arrows/WASD: drive &amp; menus | Enter: A | Esc: B | P: START | F2: UI layer | F3: 4:3 stretched / wide | F4: leaderboard (F6: points / season) | M: mute</span>
-<a href="/silly-season" target="_blank" style="color:#9cf">Silly season report</a>
-<label>Volume <input id="volume" type="range" min="0" max="100" value="70"></label><span id="status">connecting…</span></div>
-<div id="pads" style="font-size:12px;color:#888">no controller (press a button on it to connect)</div>
-<details id="gfx"><summary>Graphics (saved in this browser)</summary>
-<p><label>Antialiasing <select id="gfxAA"><option value="0">Off</option><option value="2">MSAA 2x</option><option value="4">MSAA 4x</option><option value="8">MSAA 8x</option></select></label>
-<label>Render scale <select id="gfxScale"><option value="1">1x (640 x 480)</option><option value="2">2x (1280 x 960)</option><option value="3">3x (1920 x 1440)</option><option value="4">4x (2560 x 1920)</option></select></label>
-<label>Texture filtering <select id="gfxAF"><option value="0">Off (as before)</option><option value="1">Trilinear</option><option value="2">Anisotropic 2x</option><option value="4">Anisotropic 4x</option><option value="8">Anisotropic 8x</option><option value="16">Anisotropic 16x</option></select></label></p>
-<p id="gfxNote" style="font-size:12px;color:#888"></p></details>
-<details id="wheel"><summary>Steering wheel (saved in this browser)</summary>
-<p><select id="wheelDev"></select> <label><input id="wheelOn" type="checkbox"> use as a wheel</label> <button id="wheelForget">forget</button></p>
-<p>Set up: <button id="wheelSteer">steering</button> <button id="wheelThrottle">throttle</button> <button id="wheelBrake">brake</button> <button id="wheelHat">d-pad hat</button>
-<label><input id="wheelInv" type="checkbox"> invert steering</label></p>
-<p>Buttons: <span id="wheelBtns"></span></p>
-<p><label>Full lock at <input id="wheelLock" type="range" min="10" max="100" value="50"> <span id="wheelLockV">50%</span> of the wheel's rotation</label>
-<label>curve <input id="wheelGamma" type="number" min="0.5" max="3" step="0.1" value="1" style="width:50px"></label>
-<label>centre dead zone % <input id="wheelDz" type="number" min="0" max="20" step="0.5" value="1" style="width:50px"></label></p>
-<p id="wheelNote" style="color:#cc8"></p><p id="wheelMap" style="font-size:12px"></p><pre id="wheelLive" style="font-size:11px;color:#888;white-space:pre-wrap"></pre></details>
-<details><summary>Controls (key -> pad inputs, saved in this browser)</summary>
-<p>Pad inputs: <span id="controls"></span>. Keys are KeyboardEvent.code names.</p>
-<textarea id="keys" spellcheck="false"></textarea><button id="keysSave">Save</button> <button id="keysReset">Defaults</button>
-<p>Leaderboard tabs on a controller (like F6): <select id="boardBtn"></select> <button id="boardBtnSet">press to set</button></p></details>
-<script src="/play-client.js"></script></body></html>`;
+// The game plays in its own window (main.mjs --window, docs/native-window.md); the page here is only the way to the
+// tools that go with it: the window's controls, the career pages.
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>NASCAR Thunder 2004</title>
+<style>:root{--bg:#f4f5f7;--card:#fff;--ink:#1c2230;--dim:#687083;--line:#e2e5ea;--acc:#2457c5}
+@media (prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1d212a;--ink:#e6e8ee;--dim:#9098aa;--line:#2c313c;--acc:#7aa2ff}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}main{max-width:640px;margin:0 auto;padding:32px 16px}
+h1{font-size:22px;margin:0 0 4px}p{color:var(--dim);margin:0 0 18px}a.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin:8px 0;color:var(--ink);text-decoration:none}
+a.card:hover{border-color:var(--acc)}a.card b{display:block}a.card span{color:var(--dim);font-size:13px}</style></head><body><main>
+<h1>NASCAR Thunder 2004</h1><p id="st">The game plays in its own window.</p>
+<a class="card" href="/controls"><b>Controls &amp; graphics</b><span>Wheel and pedals, keyboard keys, graphics, volume</span></a>
+<a class="card" href="/drivers"><b>Drivers</b><span>Ratings and stats of the active drivers</span></a>
+<a class="card" href="/history"><b>Season history</b><span>Race results and seasons of the career</span></a>
+<a class="card" href="/silly-season"><b>Silly season report</b><span>Moves, prestige and rating changes</span></a>
+<p style="margin-top:22px;font-size:13px">In the window: F10 settings (graphics, keys, controllers) · F11 or Alt+Enter full screen · F3 4:3 stretched / wide · F4 leaderboard (F6 next tab) · F9 status line · M mute</p>
+<script>fetch("/window/state").then(r => r.json()).then(s => { if (!s.window) document.getElementById("st").textContent = "The game window could not be opened: see the game's log in the launcher."; }).catch(() => {});</script>
+</main></body></html>`;
 
 // The HTTP server and the page's WebSocket live on a thread of their own (net-worker.mjs): a long game call (a race
 // loading in one frame) can then still get its frames to the page as they are made. Requests come here to be answered.
@@ -451,7 +460,7 @@ addEventListener("keydown", e => { if (e.code === "ArrowRight") { e.preventDefau
 if (!/pace=0/.test(location.search)) location.search = "?pace=0" + (location.search ? "&" + location.search.slice(1) : ""); else load();
 </script></body></html>`;
 function answer(url) {
-  if (url.pathname === "/") return [200, { "content-type": "text/html" }, PAGE];
+  if (url.pathname === "/") return [200, { "content-type": "text/html; charset=utf-8" }, PAGE];
   if (url.pathname === "/replay") return [200, { "content-type": "text/html" }, REPLAY_PAGE];
   if (url.pathname === "/captures") { let l = []; try { l = fsMod.readdirSync(CAPTURES).filter(n => n.endsWith(".bin")).sort().reverse(); } catch {} return [200, { "content-type": "application/json" }, JSON.stringify(l)]; }
   if (url.pathname.startsWith("/captures/")) { const n = decodeURIComponent(url.pathname.slice(10)); if (!/^[\w.-]+\.bin$/.test(n)) return [404, {}, null];
@@ -467,6 +476,20 @@ function answer(url) {
   if (url.pathname === "/silly-season") return [200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }, readFileSync(join(here, "render/silly-season.html"))];
   if (url.pathname === "/silly-season.json") { const saved = g?.saveDir ? loadReports(g.saveDir) : [];
     return [200, { "content-type": "application/json", "cache-control": "no-store" }, JSON.stringify(saved.length ? saved : [...(g?.state?.sillySeason ?? [])].reverse())]; }
+  // every driver's ratings and stats, live from the game's database (driver-stats.mjs)
+  // the game window's controls page: its own devices (wheel set-up for them), and its settings (copied from this browser)
+  if (url.pathname === "/controls") return [200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }, readFileSync(join(here, "render/controls.html"))];
+  if (url.pathname === "/window/state") { const w = gameWindow?.worker; if (w) w.postMessage({ t: "pads?" });
+    return [200, { "content-type": "application/json", "cache-control": "no-store" }, JSON.stringify(w ? { window: true, ready: !!winState.at, pads: winState.pads, store: winState.store } : { window: false })]; }
+  if (url.pathname === "/window/set") { const k = url.searchParams.get("k") ?? "", v = url.searchParams.get("v"), w = gameWindow?.worker;
+    if (!w || !/^nt04\.(wheels|keys|gfx|audio|aspect|board|boardButton|boardTab)$/.test(k)) return [400, {}, "no"];
+    w.postMessage({ t: "store", k, v }); winState.store = { ...winState.store }; if (v == null) delete winState.store[k]; else winState.store[k] = v;
+    return [200, { "content-type": "application/json" }, "{\"ok\":true}"]; }
+  if (url.pathname === "/drivers") return [200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }, readFileSync(join(here, "render/drivers.html"))];
+  if (url.pathname === "/drivers.json") return [200, { "content-type": "application/json", "cache-control": "no-store" }, JSON.stringify(g?.db ? { ...driverStats(g.db), source: "live" } : null)];
+  // a career's season history (career-history.mjs): race results, race summaries, standings for every season
+  if (url.pathname === "/history") return [200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }, readFileSync(join(here, "render/history.html"))];
+  if (url.pathname === "/history.json") return [200, { "content-type": "application/json", "cache-control": "no-store" }, JSON.stringify(g?.db ? { ...historyData(g.db), source: "live" } : null)];
   if (url.pathname === "/silly-season.txt") return [200, { "content-type": "text/plain; charset=utf-8" }, formatReport(g?.sillySeason ?? null)];
   if (url.pathname === "/ui.png") return [200, { "content-type": "image/png", "cache-control": "no-store" }, uiCanvas(false).png()];
   return [404, {}, null];
@@ -485,18 +508,58 @@ net.on("message", m => {
     let r; try { r = answer(new URL(m.url, "http://localhost")); } catch (e) { r = [500, {}, String(e?.message ?? e)]; }
     const [status, headers, body] = r; net.postMessage({ t: "httpres", id: m.id, status, headers, body });
   } else if (m.t === "open") {
+    if (gameWindow || !headless) return;   // (the game plays in its window: a page's connection takes nothing over)
     try { post(JSON.stringify({ t: "version", v: clientVersion() })); } catch {}
     client = pageLink; everConnected = true; movie = null; if (remote) remote.sink = msg => post(msg);
-  } else if (m.t === "closed") { client = null; if (remote) remote.sink = null; }
-  else if (m.t === "msg") {
-    let msg; try { msg = JSON.parse(typeof m.data === "string" ? m.data : Buffer.from(m.data).toString()); } catch { return; }
-    if (msg.t === "hello") { remote?.reset(); ui.reset(); }
-    else if (msg.t === "ack") remote?.ready();
-    else if (msg.t === "pad" && g?.pads) g.pads.set(msg.port ?? 0, msg);
-    else if (msg.t === "movieEnd") movieEnded(msg.id, msg.reason | 0);
-    else if (msg.t === "hitch") logHitch(msg);
-  } else if (m.t === "listening") console.log(`Open http://localhost:${port} to play.`);
+  } else if (m.t === "closed") { if (client === pageLink) { client = null; if (remote) remote.sink = null; } }
+  else if (m.t === "msg") clientMsg(m.data);
+  else if (m.t === "listening") console.log(`Tools page: http://localhost:${port} (controls, drivers, season history)`);
 });
+// a message from the page (or the game window)
+function clientMsg(data) {
+  let msg; try { msg = JSON.parse(typeof data === "string" ? data : Buffer.from(data).toString()); } catch { return; }
+  if (msg.t === "hello") { remote?.reset(); ui.reset(); }
+  else if (msg.t === "ack") remote?.ready();
+  else if (msg.t === "pad" && g?.pads) g.pads.set(msg.port ?? 0, msg);
+  else if (msg.t === "movieEnd") movieEnded(msg.id, msg.reason | 0);
+  else if (msg.t === "hitch") logHitch(msg);
+  else if (msg.t === "openControls") openAppWindow(`http://localhost:${port}/controls`, { width: 1000, height: 900 });   // (F10 in the game window)
+}
+// The game's own window (docs/native-window.md): the renderer (play-client.js) runs in this process
+// (src/native/window-host.mjs) and draws through OpenGL; messages go to it directly. Browser play is gone; the pages
+// left are the tools (/, /controls, /drivers, ...) and the capture viewer (/replay). NT04_WINDOW=0: no window
+// (tests that drive the game themselves).
+let gameWindow = null; const winState = { pads: [], store: {} };   // (the window's devices and settings as last reported: /window/state)
+const headless = process.env.NT04_WINDOW === "0";
+if (!headless) {
+  try {
+    // the window on its own thread (window-worker.mjs): the frame replay runs beside the game's next step
+    const { Worker } = await import("node:worker_threads");
+    const w = new Worker(new URL("./native/window-worker.mjs", import.meta.url), { workerData: { storeFile: join(process.env.NT04_USER || join(here, ".."), "logs", "window-settings.json") } });
+    const send = d => {   // (bytes that own their whole buffer are moved, others copied: as post() to the network thread)
+      if (typeof d === "string") { w.postMessage({ t: "deliver", d }); return; }
+      const u = d instanceof Uint8Array ? d : new Uint8Array(d);
+      if (u.byteOffset === 0 && u.byteLength === u.buffer.byteLength && !(u.buffer instanceof SharedArrayBuffer)) w.postMessage({ t: "deliver", d: u.buffer }, [u.buffer]);
+      else w.postMessage({ t: "deliver", d: u.slice().buffer }, []);
+    };
+    gameWindow = { deliver: send, worker: w };
+    w.on("message", m => {
+      if (m.t === "send") clientMsg(m.d);
+      else if (m.t === "log") console.log(m.m);
+      else if (m.t === "pads") { winState.pads = m.pads; winState.store = m.store; winState.at = Date.now(); }
+      else if (m.t === "http") { let r; try { r = answer(new URL(m.url, "http://localhost")); } catch (e) { r = [500, {}, String(e?.message ?? e)]; } w.postMessage({ t: "http-res", id: m.id, r }); }
+      else if (m.t === "closed") { console.log("game window closed"); process.exit(0); }
+      else if (m.t === "failed") { console.log("game window: could not open (the line above says why; see the Help tab's Troubleshooting)"); client = null; if (remote) remote.sink = null; gameWindow = null; }
+      else if (m.t === "shot-done") { console.log(`window picture: ${m.file}`); process.exit(0); }
+    });
+    w.on("error", e => console.log(`game window thread: ${e.stack ?? e.message}`));
+    const link = { send, close() {} };
+    client = link; everConnected = true; if (remote) remote.sink = msg => send(msg);
+    send(JSON.stringify({ t: "version", v: clientVersion() }));
+    // (tests: NT04_WINDOW_SHOT=<png>:<seconds> saves the window's picture then and quits)
+    if (process.env.NT04_WINDOW_SHOT) { const [f, sec] = process.env.NT04_WINDOW_SHOT.split(/:(?=\d+$)/); setTimeout(() => w.postMessage({ t: "shot", file: f }), (+sec || 30) * 1000); }
+  } catch (e) { console.log(`game window: ${e.message} (use the browser page instead)`); gameWindow = null; }
+}
 net.on("error", e => console.log(`network thread: ${e.message}`));
 
 // ---------------------------------------------------------------- terminal keys

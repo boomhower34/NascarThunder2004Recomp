@@ -84,9 +84,21 @@ export function createRaceHud(g) {
     // its cars in state 7, and kept the last race's board up over the menus
     let inRace = true; try { if (g.processState) inRace = g.processState(1) === 10; } catch { inRace = true; }
     const active = inRace && rt && states.filter(s => s >= 1 && s <= 11).length >= Math.max(1, N - 2);   // (11: the caution's cool-down / wreck replay)
-    if (!active) { race = null; if (wasActive) { wasActive = false; return { t: "race", active: false }; } return null; }
+    // Not racing: the board goes away, but what it has gathered (laps led, pit stops, lap times) is kept for the same
+    // race coming back, as from the pause menu (the race process leaves state 10 while paused). It used to start over:
+    // after a pause the pit stops were gone and every lap so far went to the leader of the moment (2026-12-03).
+    if (!active) { if (wasActive) { wasActive = false; return { t: "race", active: false }; } return null; }
     wasActive = true;
-    if (!race || race.rt !== rt) race = newRace(rt);
+    // the same race: the same table, race, session, and no car's lap count gone back below the most laps seen
+    let maxLaps = 0; for (let k = 0; k < N; k++) { try { const l = r32(rt + k * STRIDE + 0x5c) & 0xffff; if (l > maxLaps) maxLaps = l; } catch {} }
+    let raid; try { raid = T("GINF")[0]?.RAID; } catch {}
+    if (race && (race.rt !== rt || race.raid !== raid || race.sess !== sess || maxLaps + 1 < (race.maxLaps ?? 0))) race = null;
+    if (!race) { race = newRace(rt); race.sess = sess; }
+    race.maxLaps = Math.max(race.maxLaps ?? 0, maxLaps);
+    // game time without the pauses (the frames run on in the pause menu): lap times, gaps and pit times measure racing
+    // only. Samples come every other frame; a longer break than half a second was the race standing still.
+    if (race.lastMs != null && ms - race.lastMs > 500) race.off = (race.off ?? 0) + (ms - race.lastMs);
+    race.lastMs = ms; ms -= race.off ?? 0;
     if (!race.slots) race.slots = mapSlots(N);
     // a caution: the field in the caution states (10 pace line, 11 cool-down / replay) after the green flag; its laps
     // are counted on every car at once (0xABB27), so their line times give no gaps

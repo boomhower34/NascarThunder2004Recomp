@@ -17,13 +17,16 @@ import "../cpu/v8-tuning.mjs";        // same V8 flags for every entry point (V8
 import { applyConfig, reapplyRoster, reapplyBrands, rosterPaints, rosterCarPaints, ROOKIE_STRIPE_BASE, PAINT_BASE, rosterBanners, BANNER_BASE, rosterCrews, CREW_BASE, rosterPitBoxes,
   sponsorStarts, sponsorOriginal, SPONSOR_START_BASE, SPONSOR_DEAL_BASE, SPONSOR_DEAL_SLOTS, SPONSOR_CREW_BASE } from "./nt04-config.mjs";
 import { loadFonts, drawNumber, spotsFor } from "./number-paint.mjs";
-import { decodeMMAP } from "./mmap-tex.mjs";
+import { decodeMMAP, paintSig, encodePNG } from "./mmap-tex.mjs";
 import { encodeCrew, madeCrew } from "./crew-tex.mjs";
-import { encodePaint, encodePaintHD, paintSize } from "./paint-mmap.mjs";
+import { encodePaint, encodePaintHD, paintSize, paintImages, decodePaint, resize } from "./paint-mmap.mjs";
 import { decodePNG } from "./png-read.mjs";
+import { paintPaths, encodeFor, hdPicture, putFile } from "./paint-prep.mjs";
+import { Worker } from "node:worker_threads";
 import { installQualifying } from "./qualifying.mjs";
 import { BRAND_STEP, brandSplg, brandEntry, decalBoxes, prepareLogo, makeDecal } from "./sponsor-decals.mjs";
 import { installSillySeason, repairGenerated, resetCareerTables, CONTRACTS, SPONSOR_DEALS, applyPoolRemoved } from "./silly-season.mjs";
+import { archiveSeason, resetHistoryTables } from "./career-history.mjs";
 import { D3D } from "../xbox/d3d-hle.mjs";
 import { WasmJit, WasmCache } from "../cpu/wasm-jit.mjs";
 import { NullRenderer } from "../render/renderer.mjs";
@@ -300,7 +303,9 @@ export class GameCode {
     // more entrants than starters: a qualifying session in front of the field fill (qualifying.mjs)
     if (config?.qualifying) installQualifying(this, config.qualifying);
     // the career off-season (silly-season.mjs): the launcher's Career tab settings instead of the game's 0xB0260
-    if (config?.sillySeason?.enabled) installSillySeason(this, config.sillySeason);
+    installSillySeason(this, config?.sillySeason ?? {});   // (off: only records the game's own off-season for the report)
+    // a career's season history: the race results kept before the next season deletes them (career-history.mjs)
+    this.onResultsReset = () => { const n = archiveSeason(this.db); if (n) this.log(`career history: kept ${n} race results`); };
     this.unlockAllHook();
     this.settingsSaveHook();
     // Car model load 0x6C5D0(car, kind, done) [ebx = model class]: the real one refcounts the model, loads it through
@@ -667,10 +672,25 @@ export class GameCode {
     try {
       if (!x || !car) throw new Error("no scheme or car for it");
       if (!x.paints.includes(car.CMDL)) throw new Error(`${x.name} has no paint for this car's make`);
-      const png = decodePNG(readFileSync(join(this.config.sponsorDir, String(x.id), `paint_${car.CMDL}.png`))), rgba = Uint8Array.from(png.rgba);
-      drawNumber(rgba, png.width, png.height, num, spotsFor(x, car.CMDL), x.style, this.numberFonts());
-      const tpl = t.entry(stock(car.CMDL)), size = Math.min(paintSize(png.width, png.height), this.paintCap(fe));
-      data = size > 512 ? encodePaintHD(tpl, rgba, png.width, png.height, size) : encodePaint(tpl, rgba, png.width, png.height);
+      // (made once per run and kept on disk: the front end's archive is opened again for each screen, and a car's
+      // sponsor schemes were drawn and encoded anew each time, ~0.8 s a switch between them in the car select)
+      const file = join(this.config.sponsorDir, String(x.id), `paint_${car.CMDL}.png`), st = statSync(file), cdir = join(this.config.sponsorDir, String(x.id), ".cache");
+      const tpl = t.entry(stock(car.CMDL)), cap = this.paintCap(fe, made.budget, i);
+      const ck = createHash("sha1").update(`${key}|${st.mtimeMs}|${st.size}|${cap}|${fe}|`).update(tpl).digest("hex").slice(0, 20), cpath = join(cdir, `${ck}.${fe ? "fe" : "race" + cap}.bin`);
+      const mem = GameCode.paintMem ??= new Map(); data = mem.get(ck);
+      if (!data) try { if (existsSync(cpath)) data = readFileSync(cpath); } catch {}
+      let picture = null;
+      const drawn = () => { if (!picture) { const png = decodePNG(readFileSync(file)), rgba = Uint8Array.from(png.rgba);
+        drawNumber(rgba, png.width, png.height, num, spotsFor(x, car.CMDL), x.style, this.numberFonts()); picture = { width: png.width, height: png.height, rgba }; } return picture; };
+      if (!data) {
+        const pic = drawn(), size = Math.min(paintSize(pic.width, pic.height), cap);
+        data = size > 512 ? encodePaintHD(tpl, pic.rgba, pic.width, pic.height, size) : encodePaint(tpl, pic.rgba, pic.width, pic.height);
+        try { mkdirSync(cdir, { recursive: true }); writeFileSync(cpath + ".tmp", data); renameSync(cpath + ".tmp", cpath); } catch {}
+      }
+      mem.set(ck, data);
+      if (made.budget && data.length > 2e6) made.budget.used += data.length;
+      if (this.hdSubst()) { const h = createHash("sha1").update(`${key}|${st.mtimeMs}|${st.size}|${fe}`).digest("hex").slice(0, 20);
+        this.hdRegister(data, drawn, join(cdir, `${h}.hd.png`)); }
     } catch (e) { if (r) this.log(`sponsor paint ${i}: ${e.message}`); data = t.entry(r?.orig !== undefined && r.orig >= 0 && r.orig < n ? r.orig : stock(car?.CMDL ?? 0)); }
     made.set(key, data); return data;
   }
@@ -698,57 +718,113 @@ export class GameCode {
   // (the front end's copies, CARRESFE, stay 512 paletted like the game's: the car select preview keeps them in a
   // small fixed memory pool, and 1024 / 2048 DXT5 sheets (1.4 / 5.5 MB) there stopped the preview from changing
   // after a few schemes; the race's CARDATA gets the high-resolution ones)
-  paintCap(fe) { return fe ? 512 : +(process.env.NT04_PAINT_MAX ?? 2048); }
+  // The race's paints all sit in the game's memory at once, and the whole heap is ~235 MB (it must stay below
+  // 0x10000000): 2048 sheets are 5.5 MB, so a field of them (user: 39 replaced paints) filled it, an allocation failed
+  // and the game wrote through a null pointer over its own query texts (career race load hung). So per race load
+  // (budget: one CARDATA open) 2048 only for the human players' cars and while 2048 sheets stay under 80 MB (about 14
+  // cars); the rest 1024 (1.4 MB). NT04_PAINT_MAX set by hand caps every car as before.
+  paintCap(fe, budget = null, entry = -1) {
+    if (fe || this.hdSubst()) return 512;
+    const max = +(process.env.NT04_PAINT_MAX ?? 2048);
+    if (process.env.NT04_PAINT_MAX || !budget || max <= 1024) return max;
+    return budget.players.has(entry) || budget.used + 5.6e6 <= budget.max ? max : 1024;
+  }
+  // High-resolution paints by the renderer (default): the game gets the paint in its own 512 paletted format (the
+  // size and memory of a stock paint), and the renderer draws the full picture wherever the game uses that texture
+  // (gl-remote: texture uploads are matched by their bytes, paintSig). The picture goes to the page as a PNG
+  // (roster/paint/.cache/<picture>.<key>.hd.png, made once), which the browser decodes itself. So every car, the menus
+  // included, has its full picture and the game's memory stays as stock. NT04_PAINT_MODE=game puts the 1024 / 2048
+  // DXT5 sheets into the game's memory as before (paintCap's budget).
+  hdSubst() { return process.env.NT04_PAINT_MODE !== "game"; }
+  // a made paint entry -> the full-size picture for it (its PNG made now if not on disk); small pictures need none
+  hdRegister(entry, png, cachePath) {
+    try {
+      const im = paintImages(entry)[0]; if (!im) return;
+      const sig = paintSig(entry.subarray(im.off, im.off + im.bytes)), reg = this.hdPaints ??= new Map(); if (reg.has(sig)) return;
+      if (!existsSync(cachePath)) { const b = hdPicture(entry, typeof png === "function" ? png() : png); if (!b) return; putFile(cachePath, b); }
+      reg.set(sig, cachePath);
+    } catch (e) { this.log(`full-size paint: ${e.message}`); }
+  }
+  // the renderer: a texture's level-0 bytes -> the PNG to draw instead, or null
+  hdPaintFile(bytes) { return this.hdPaints?.size ? this.hdPaints.get(paintSig(bytes)) ?? null : null; }
+  newPaintBudget() {
+    const T = n => this.db?.tables.get(n)?.rows ?? [], players = new Set();
+    for (const c of T("CARS")) if (c.PLID >= 0) { const r = T("CRSK").find(k => k.CRID === c.CRID && k.CTXN === c.CSTN); if (r) players.add(r.CTID); }
+    return { used: 0, max: 80e6, players };
+  }
   // A roster paint made into the game's format, kept: in memory for the run, and on disk beside the picture
   // (roster/paint/.cache/<picture>.<key>.<fe|race>.bin, the key from the picture's path, time and size, the cap and the
   // template's bytes). Making one is ~0.25 s for the front end's 512 copy and ~0.8 s for a 2048 race sheet, and the
   // front end's archive is opened again for each screen, so a scheme of one's own paused the car select each time it
   // came up. An older copy of the same picture and kind is removed when a new one is written.
-  paintFromFile(tpl, file, fe) {
-    const st = statSync(file), kind = fe ? "fe" : "race", cap = this.paintCap(fe);
-    const key = createHash("sha1").update(`${file}|${st.mtimeMs}|${st.size}|${cap}|`).update(tpl).digest("hex").slice(0, 20);
+  paintFromFile(tpl, file, fe, budget = null, entry = -1) {
+    const b0 = this.paintFromFile0(tpl, file, fe, this.paintCap(fe, budget, entry));
+    if (budget && b0.length > 2e6) budget.used += b0.length;
+    return b0;
+  }
+  paintFromFile0(tpl, file, fe, cap) {
+    const P = paintPaths(tpl, file, fe, cap), { key, dir, kind, name, path } = P;
     const mem = GameCode.paintMem ??= new Map(); let b = mem.get(key); if (b) { mem.delete(key); mem.set(key, b); return b; }   // (most recent last)
-    const dir = join(dirname(file), ".cache"), name = `${basename(file)}.${key}.${kind}.bin`, path = join(dir, name);
+    let png = null; const pic = () => (png ??= decodePNG(readFileSync(file)));   // (decoded once for both files)
     try { if (existsSync(path)) b = readFileSync(path); } catch {}
-    if (!b) {
-      const png = decodePNG(readFileSync(file)), size = Math.min(paintSize(png.width, png.height), cap);
-      b = size > 512 ? encodePaintHD(tpl, png.rgba, png.width, png.height, size) : encodePaint(tpl, png.rgba, png.width, png.height);
-      try { mkdirSync(dir, { recursive: true });
-        for (const f of readdirSync(dir)) if (f.startsWith(`${basename(file)}.`) && f.endsWith(`.${kind}.bin`) && f !== name) try { rmSync(join(dir, f)); } catch {}
-        writeFileSync(path + ".tmp", b); renameSync(path + ".tmp", path); } catch {}
-    }
+    if (!b) { b = encodeFor(tpl, pic(), cap); try { putFile(path, b); } catch {} }
+    // (a picture's older files go: other keys of the same kind, and full-size pictures older than the picture -- the
+    // front end's and the race's templates differ, so a picture has one of those for each)
+    try { const t0 = statSync(file).mtimeMs; for (const f of readdirSync(dir)) if (f.startsWith(`${basename(file)}.`) && f !== name)
+      try { if (f.endsWith(`.${kind}.bin`) || f.endsWith(`.${kind}${fe ? "" : cap}.bin`) || f.endsWith(".hd.png") && statSync(join(dir, f)).mtimeMs < t0) rmSync(join(dir, f)); } catch {} } catch {}
+    if (this.hdSubst()) this.hdRegister(b, pic, P.hd);   // (the full picture for the renderer)
     mem.set(key, b); let total = 0; for (const v of mem.values()) total += v.length;
     for (const [k, v] of mem) { if (total <= 256e6) break; total -= v.length; mem.delete(k); }
     return b;
+  }
+  // Roster paints made ahead of time (paint-worker.mjs) the first time the front end's archive is opened: the car
+  // select then reads each from the cache instead of making it when it first comes up (~0.5 s a scheme)
+  preparePaints(jobs) {
+    if (process.env.NT04_PAINT_PREP === "0" || !jobs.length) return;
+    const done = this.prepared ??= new Set(), todo = jobs.filter(j => { const k = `${j.file}|${j.fe}|${j.cap}`; if (done.has(k)) return false; done.add(k); return true; });
+    if (!todo.length) return;
+    const q = this.paintQueue ??= []; q.push(...todo.map(j => ({ ...j, tpl: Uint8Array.from(j.tpl) })));
+    if (!this.paintWorker) {
+      try { this.paintWorker = new Worker(new URL("./paint-worker.mjs", import.meta.url)); } catch { return; }
+      const w = this.paintWorker, hd = this.hdSubst(); w.unref(); w.on("error", e => this.log(`paint preparation: ${e.message}`));
+      this.paintNext = () => { const j = q.shift(); if (!j) { this.paintBusy = false; return; } this.paintBusy = true; w.postMessage({ tpl: j.tpl, file: j.file, fe: j.fe, cap: j.cap, hd }, [j.tpl.buffer]); };
+      w.on("message", m => { if (m.error) this.log(`paint preparation: ${m.error}`); this.paintNext(); });
+    }
+    if (!this.paintBusy) this.paintNext();
   }
   withRosterPaints(t, fe = false) {
     const paints = rosterPaints(this.config?.roster), dir = this.config?.rosterDir, sponsors = !!this.config?.sponsors?.length;
     const stock = dir ? rosterCarPaints(this.config?.roster) : [];
     if ((!paints.length || !dir) && !sponsors && !stock.length) return t;
-    if (!paints.length && !sponsors) return this.withCarPaints(t, stock, dir, fe);
-    const made = new Map(), n = t.count, mine = dir ? paints.length : 0, count = Math.max(PAINT_BASE + mine, sponsors ? SPONSOR_DEAL_BASE + SPONSOR_DEAL_SLOTS : 0);
+    if (!paints.length && !sponsors) return this.withCarPaints(t, stock, dir, fe, fe ? null : this.newPaintBudget());
+    const made = new Map(), n = t.count, mine = dir ? paints.length : 0, count = Math.max(PAINT_BASE + mine, sponsors ? SPONSOR_DEAL_BASE + SPONSOR_DEAL_SLOTS : 0), budget = fe ? null : this.newPaintBudget();
+    made.budget = budget;
     const sp = i => sponsors && i >= SPONSOR_START_BASE;
-    const make = p => {
+    // the template: a stock paint of the car's make (the start car's when it is that make: a paint fits only its body)
+    const tplOf = p => {
+      const crsk = this.db?.tables.get("CRSK")?.rows ?? [], cars = this.db?.tables.get("CARS")?.rows ?? [];
+      const car = cars.find(r => r.CRID === p.template && (p.make === undefined || r.CMDL === p.make)) ?? cars.find(r => r.CMDL === p.make && r.CRID < 250 && crsk.some(k => k.CRID === r.CRID && k.CTID < n)) ?? cars.find(r => r.CRID === p.template);
+      const tid = (crsk.find(r => r.CRID === car?.CRID && r.CTXN === car?.CSTN && r.CTID < n) ?? crsk.find(r => r.CRID === car?.CRID && r.CTID < n))?.CTID;   // (a game car's raced row may be one of the added schemes)
+      return t.entry(tid !== undefined && tid < n ? tid : 0);
+    };
+    if (fe && dir) setImmediate(() => { const jobs = []; for (const p of paints) try { const file = join(dir, "paint", p.file ?? `${p.crid}.png`); if (existsSync(file)) jobs.push({ tpl: tplOf(p), file, fe, cap: this.paintCap(fe) }); } catch {} this.preparePaints(jobs); });
+    const make = (p, i) => {
       if (made.has(p.slot)) return made.get(p.slot);
       let data = null;
       try {
-        // the template: a stock paint of the car's make (the start car's when it is that make: a paint fits only its body)
-        const crsk = this.db?.tables.get("CRSK")?.rows ?? [], cars = this.db?.tables.get("CARS")?.rows ?? [];
-        const car = cars.find(r => r.CRID === p.template && (p.make === undefined || r.CMDL === p.make)) ?? cars.find(r => r.CMDL === p.make && r.CRID < 250 && crsk.some(k => k.CRID === r.CRID && k.CTID < n)) ?? cars.find(r => r.CRID === p.template);
-        const tid = (crsk.find(r => r.CRID === car?.CRID && r.CTXN === car?.CSTN && r.CTID < n) ?? crsk.find(r => r.CRID === car?.CRID && r.CTID < n))?.CTID;   // (a game car's raced row may be one of the added schemes)
         // (a picture over 724 px: 1024 or 2048 square in DXT5, full colour: paint-mmap.mjs encodePaintHD; NT04_PAINT_MAX caps it)
-        data = this.paintFromFile(t.entry(tid !== undefined && tid < n ? tid : 0), join(dir, "paint", p.file ?? `${p.crid}.png`), fe);
+        data = this.paintFromFile(tplOf(p), join(dir, "paint", p.file ?? `${p.crid}.png`), fe, budget, i);
       } catch (e) { this.log(`roster paint for car ${p.crid}: ${e.message}`); data = t.entry(0); }
       made.set(p.slot, data); return data;
     };
     const self = this, entries = new Array(count), mineAt = i => i >= PAINT_BASE && i < PAINT_BASE + mine;
-    for (let i = 0; i < count; i++) entries[i] = i < n ? t.entries[i] : sp(i) ? { get size() { return self.sponsorPaint(t, i, made, fe).length; } } : mineAt(i) ? { get size() { return make(paints[i - PAINT_BASE]).length; } } : { size: 0 };
-    return this.withCarPaints({ ...t, count, entries, entry: i => i < n ? t.entry(i) : sp(i) ? this.sponsorPaint(t, i, made, fe) : mineAt(i) ? make(paints[i - PAINT_BASE]) : t.entry(0) }, stock, dir, fe);
+    for (let i = 0; i < count; i++) entries[i] = i < n ? t.entries[i] : sp(i) ? { get size() { return self.sponsorPaint(t, i, made, fe).length; } } : mineAt(i) ? { get size() { return make(paints[i - PAINT_BASE], i).length; } } : { size: 0 };
+    return this.withCarPaints({ ...t, count, entries, entry: i => i < n ? t.entry(i) : sp(i) ? this.sponsorPaint(t, i, made, fe) : mineAt(i) ? make(paints[i - PAINT_BASE], i) : t.entry(0) }, stock, dir, fe, budget);
   }
   // The game's own paints replaced (nt04-config rosterCarPaints): entry CTID made from roster/paint/stock_<CTID>.png in
   // that entry's own format (its own size, or the high-resolution DXT5 one for a picture over 724 px), and the
   // scheme's rookie-stripe copy (CARDATA 0x192 + RTOF of the game's CRSK row with that CTID) the same.
-  withCarPaints(t, stock, dir, fe = false) {
+  withCarPaints(t, stock, dir, fe = false, budget = null) {
     if (!stock.length || !dir) return t;
     const n = t.count, byCtid = new Map(stock.map(p => [p.ctid, p])), made = new Map(); let rookie = null;
     const rookieOf = () => {                     // stripe entry -> the scheme's picture (from the game's own rows: a save's may be dressed by a sponsor)
@@ -757,11 +833,12 @@ export class GameCode {
       return rookie;
     };
     const pick = i => i < n ? byCtid.get(i) ?? (i >= ROOKIE_STRIPE_BASE ? rookieOf()?.get(i) : undefined) : undefined;
+    if (fe) setImmediate(() => { const jobs = []; for (const p of stock) try { const file = join(dir, "paint", p.file); if (p.ctid < n && existsSync(file)) jobs.push({ tpl: t.entry(p.ctid), file, fe, cap: this.paintCap(fe) }); } catch {} this.preparePaints(jobs); });
     const make = (p, i) => {
       if (made.has(i)) return made.get(i);
       let data;
       try {
-        data = this.paintFromFile(t.entry(i), join(dir, "paint", p.file), fe);
+        data = this.paintFromFile(t.entry(i), join(dir, "paint", p.file), fe, budget, i);
       } catch (e) { this.log(`paint for scheme ${p.ctid} (car ${p.crid}): ${e.message}`); data = t.entry(i); }
       made.set(i, data); return data;
     };
@@ -797,15 +874,58 @@ export class GameCode {
       this.pitBox = { w: b.readUInt16LE(0x28), h: b.readUInt16LE(0x2a), fmt: b.readUInt32LE(0x2c), img: 0x80 + b.readUInt32LE(0x34), pal0: 0x80 + b.readUInt32LE(ph + 8),
         palStep: b.readUInt32LE(0x10) > 1 ? b.readUInt32LE(ph + 20) - b.readUInt32LE(ph + 8) : 0, palCount: b.readUInt32LE(0x10), sig: Buffer.from(b.subarray(0x80 + b.readUInt32LE(0x34), 0x80 + b.readUInt32LE(0x34) + 64)) };
     } catch (err) { this.log(`pit box sheet: ${err.message}`); }
+    this.warmPitBoxes();
   }
-  // an added driver's own pit crew / cart picture (roster/textures/pitbox/<crid>.png), decoded once; null for the rest
+  // The race's track is loading: every roster / sponsor pit box picture starts decoding off the game thread now
+  // (decoding one on the game thread when pit road first came into view took ~70-85 ms each: a hitch per car).
+  warmPitBoxes() {
+    try {
+      const dir = this.config?.rosterDir;
+      if (dir) { if (!this.pitBoxSheets) this.pitBoxSheets = new Map(rosterPitBoxes(this.config?.roster).map(x => [x.crid, undefined]));
+        for (const [crid, s] of this.pitBoxSheets) if (s === undefined) this.sheetLater(this.pitBoxSheets, crid, join(dir, "textures", "pitbox", `${crid}.png`), `c${crid}`, `roster pit box for car ${crid}`); }
+      const cache = this.sponsorPitBoxes ??= new Map();
+      for (const x of this.config?.sponsors ?? []) if (x.pitBox && !cache.has(x.id)) this.sheetLater(cache, x.id, join(this.config.sponsorDir, String(x.id), "pitbox.png"), `s${x.id}`, `sponsor pit box ${x.id}`);
+    } catch (err) { this.log(`pit boxes: ${err.message}`); }
+  }
+  // a picture decoded on a worker into map[k] (false meanwhile; null when it failed); on the game thread without one
+  sheetLater(map, k, file, key, what) {
+    if (map.get(k) === false) return; map.set(k, false);
+    const done = s => { if (s) s.key = key; map.set(k, s); };
+    if (!this.pngWorker) {
+      try { const w = this.pngWorker = new Worker(new URL("../native/png-worker.mjs", import.meta.url)); w.unref(); this.pngJobs = new Map(); this.pngNext = 1;
+        w.on("message", m => { const j = this.pngJobs.get(m.id); this.pngJobs.delete(m.id); if (!j) return; if (m.error) { this.log(`${j.what}: ${m.error}`); j.done(null); } else j.done({ width: m.width, height: m.height, rgba: m.rgba }); });
+        w.on("error", e => { this.log(`picture decoding: ${e.message}`); this.pngWorker = null; for (const j of this.pngJobs.values()) j.done(undefined); this.pngJobs.clear(); }); }
+      catch { this.pngWorker = null; }
+    }
+    let bytes; try { bytes = readFileSync(file); } catch (err) { this.log(`${what}: ${err.message}`); map.set(k, null); return; }
+    if (!this.pngWorker) { try { done(decodePNG(bytes)); } catch (err) { this.log(`${what}: ${err.message}`); map.set(k, null); } return; }
+    const id = this.pngNext++; this.pngJobs.set(id, { done: s => { if (s === undefined) { map.delete(k); return; } done(s); }, what }); this.pngWorker.postMessage({ id, bytes });
+  }
+  // an added (or edited game) driver's own pit crew / cart picture (roster/textures/pitbox/<crid>.png), decoded once;
+  // a car dressed by a sponsor scheme with a pit box sheet (roster/sponsors/<id>/pitbox.png) gets the sponsor's, as
+  // it gets the sponsor's paint and crew; null for the rest. (.key: the renderer's texture name)
   pitBoxSheet(crid) {
+    const sp = this.sponsorPitBox(crid); if (sp === false) return null; if (sp !== null) return sp;   // (false: the sponsor's still decoding)
     const dir = this.config?.rosterDir; if (!dir) return null;
     if (!this.pitBoxSheets) this.pitBoxSheets = new Map(rosterPitBoxes(this.config?.roster).map(x => [x.crid, undefined]));
     if (!this.pitBoxSheets.has(crid)) return null;
     let s = this.pitBoxSheets.get(crid);
-    if (s === undefined) { try { s = decodePNG(readFileSync(join(dir, "textures", "pitbox", `${crid}.png`))); } catch (err) { this.log(`roster pit box for car ${crid}: ${err.message}`); s = null; } this.pitBoxSheets.set(crid, s); }
-    return s;
+    if (s === undefined) { this.sheetLater(this.pitBoxSheets, crid, join(dir, "textures", "pitbox", `${crid}.png`), `c${crid}`, `roster pit box for car ${crid}`); s = this.pitBoxSheets.get(crid); }
+    return s || null;   // (false: still decoding; the game's own sheet shows until then)
+  }
+  // the sponsor scheme a car is dressed in now (its raced CRSK row's CTID: SPONSOR_START_BASE + i, or SPONSOR_DEAL_BASE
+  // + slot of a career deal) when that scheme has a pit box sheet: the sheet, else null
+  sponsorPitBox(crid) {
+    const sp = this.config?.sponsors ?? []; if (!sp.some(x => x.pitBox) || !this.db) return null;
+    const T = name => this.db.tables.get(name)?.rows ?? [], car = T("CARS").find(c => c.CRID === crid); if (!car) return null;
+    const row = T("CRSK").find(k => k.CRID === crid && k.CTXN === car.CSTN), i = row?.CTID ?? -1;
+    let id = null;
+    if (i >= SPONSOR_START_BASE && i < SPONSOR_DEAL_BASE) id = sponsorStarts(sp)[i - SPONSOR_START_BASE]?.scheme ?? null;
+    else if (i >= SPONSOR_DEAL_BASE && i < SPONSOR_DEAL_BASE + SPONSOR_DEAL_SLOTS) id = T(SPONSOR_DEALS).find(x => x.SLOT === i - SPONSOR_DEAL_BASE)?.SCHM ?? null;
+    const x = id === null ? null : sp.find(s => s.id === id); if (!x?.pitBox) return null;
+    const cache = this.sponsorPitBoxes ??= new Map();
+    if (!cache.has(id)) this.sheetLater(cache, id, join(this.config.sponsorDir, String(id), "pitbox.png"), `s${id}`, `sponsor pit box ${id}`);
+    return cache.get(id) ?? null;   // (false: still decoding)
   }
   // Pit crew uniforms of added drivers: CHARTEX entries CREW_BASE + slot (crew-tex.mjs), in the start car's crew set
   // (its CRSK PTEX): "made" plain suits in the driver's colours (shading from CHARTEX 0, a light suit), "custom" from
@@ -1039,8 +1159,9 @@ export class GameCode {
         if (this.db && this.config?.sillySeason?.enabled && !/nascar\.db$/i.test(label)) repairGenerated(this.db);
         // a saved game without the silly season's contract / prestige tables (made before they were on, or a season):
         // none from another career stay behind
-        if (this.db && !/nascar\.db$/i.test(label)) resetCareerTables(this.db, tables);   // (only the ones the save lacks)
+        if (this.db && !/nascar\.db$/i.test(label)) { resetCareerTables(this.db, tables); resetHistoryTables(this.db, tables); }   // (only the ones the save lacks)
         this.state.dbLoads ??= []; this.state.dbLoads.push({ source: label, mode: c.arg(2), bytes: bytes.length, tables: n });
+        if (this.db && !/nascar\.db$/i.test(label)) try { this.onSaveDb?.("load"); } catch {}   // (main.mjs: the Drivers page's snapshot)
         this.note(0x147780, `database load ${label}`);
         return 0;
       } catch (e) { this.log(`database load ${label}: ${e.message}`); return 5; }
@@ -1111,7 +1232,7 @@ export class GameCode {
       const names = []; for (let i = 0; i < 512; i++) { const v = m.r32(list + i * 4); if (v === 0xffffffff) break; names.push(tname(v)); }
       for (const n of names) { const t = fresh.get(n); if (!t) continue; const old = this.db.tables.get(n); if (old?.save !== undefined) t.save = old.save; this.db.tables.set(n, t); }
       if (/nascar\.db$/i.test(name)) for (const p of applyConfig(this.db, this.config ?? {})) this.log(`config: ${p}`);
-      if (names.includes("DRVR")) resetCareerTables(this.db);   // a new career: no contracts / prestige from the last one
+      if (names.includes("DRVR")) { resetCareerTables(this.db); resetHistoryTables(this.db); }   // a new career: no contracts / prestige / history from the last one
       this.note(0x148510, `database reload ${name}: ${names.length} tables`); return 0;
     });
     // 0x1479E0(db, table): drop a table (0x5F320: CDRS rows with DELT 2, the game-mode tables gmodedb.dat brings in)
@@ -1156,6 +1277,7 @@ export class GameCode {
       this.nested(m.r32(ops + 4), [h]);
       this.note(0x1477d0, `database save: ${tables.length} tables, ${image.length} bytes`);
       this.state.dbSaves ??= []; this.state.dbSaves.push({ tables: tables.map(t => t.name), bytes: image.length, status: r });
+      try { this.onSaveDb?.("save"); } catch {}
       return r;
     });
     // 0x5F4D0(part): load database part `part` of the TERF bundle gmodedb.dat (through the resource module
@@ -1785,6 +1907,9 @@ export class GameCode {
         // config careerSchedules: a career's schedule choice (12 / 24 / 36 races: SCHD 0 / 1 / 2, shared with seasons)
         // goes to the career's own schedules 4 / 5 / 6. The settings screens write the choice with "update GINF set
         // SCID = ? ..."; in career mode (GINF.GMOD 2) the value is moved up by 4, and everything after reads GINF.SCID.
+        // the season's race results are about to go (the new season's reset, "delete from RSTT" / "DRRS"): career-history.mjs
+        // keeps them first (in our own tables, saved with the career)
+        if (ast.kind === "delete" && /^delete from '(SRRD|TTSR)'\s*$/.test(text)) try { this.onResultsReset?.(); } catch (e) { this.log(`career history: ${e.message}`); }
         if (this.config?.careerSchedules && ast.kind === "update" && /^update 'FNIG' set 'DICS' = [\x80-\x8e]/.test(text) && vals[0] >= 0 && vals[0] <= 2 && this.db.tables.get("GINF")?.rows[0]?.GMOD === 2) vals[0] += 4;
         res = this.db.exec(ast, vals, { reversedNames: true });
         if (ast.kind === "select") { count = res.rows.length; found = count > 0 || ast.cols?.some(c => c.col.agg); }

@@ -590,7 +590,7 @@ export function withSponsors(cfg, dataDir) {
   try {
     const dir = join(dirname(p), "sponsors"), r = JSON.parse(readFileSync(p, "utf8"));
     const schemes = (r.schemes ?? []).filter(x => Number.isInteger(x?.id) && [0, 1, 2, 3].some(m => existsSync(join(dir, String(x.id), `paint_${m}.png`))))
-      .map(x => ({ ...x, paints: [0, 1, 2, 3].filter(m => existsSync(join(dir, String(x.id), `paint_${m}.png`))), crew: !!x.crew && existsSync(join(dir, String(x.id), "crew.png")) }));
+      .map(x => ({ ...x, paints: [0, 1, 2, 3].filter(m => existsSync(join(dir, String(x.id), `paint_${m}.png`))), crew: !!x.crew && existsSync(join(dir, String(x.id), "crew.png")), pitBox: existsSync(join(dir, String(x.id), "pitbox.png")) }));
     // the sponsors added to the game's own list (Create-A-Car, career Sign Sponsors): those with a logo
     const brands = (r.brands ?? []).filter(b => Number.isInteger(b?.id) && b.id >= 1 && b.id <= MAX_BRANDS && existsSync(join(dir, `brand_${b.id}`, "logo.png")))
       .map(b => ({ ...b, logo: join(dir, `brand_${b.id}`, "logo.png"), decal: existsSync(join(dir, `brand_${b.id}`, "decal.png")) ? join(dir, `brand_${b.id}`, "decal.png") : null }));
