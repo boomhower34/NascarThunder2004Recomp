@@ -58,6 +58,18 @@ const Q = {
 const GAME_FIRST = [0xcf, 0xe9, 0x2e, 0xe8, 0xc8, 0x01, 0x29, 0xd9, 0x33, 0x5b, 0x35, 0x92];
 export function createNatives({ db = null, assets = null, log = () => {}, game = null } = {}) {
   const missing = new Map(), actions = [], perScreenHits = new Map();
+  const keyboardChars = [];
+  let keyboardPolledAt = 0;
+  const keyboardActive = () => Date.now() - keyboardPolledAt < 100;
+  const typeText = text => {
+    if (!keyboardActive() || typeof text !== "string") return false;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code >= 0x20 && code !== 0x7f || code === 8 || code === 0x7f) keyboardChars.push(code);
+    }
+    if (keyboardChars.length > 128) keyboardChars.splice(0, keyboardChars.length - 128);
+    return true;
+  };
   const state = {
     profile: 0,              // 0x21DB74 active profile slot (helper 0x146F0)
     unlocks: [],             // 0x2F2DA0 queue of newly unlocked items (push 0x158D0, pop 0x15920); count 0x2F2DA8 = native 0x35
@@ -171,7 +183,8 @@ export function createNatives({ db = null, assets = null, log = () => {}, game =
     0xc8: () => 1,                                                             // 0x79E00 online/LAN state machine (idle)
     0xcf: () => { state.counter2f3424++; return 0; },                          // 0xE66F0
     0xd9: () => 0,                                                             // 0xE6790 -> 0x5EC60 count of profiles in use
-    0xda: () => 0,                                                             // 0x79DC0 on-screen keyboard result (none)
+    0xda: () => { const now = Date.now(); if (now - keyboardPolledAt >= 100) keyboardChars.length = 0;
+      keyboardPolledAt = now; return keyboardChars.shift() ?? 0; },             // 0x79DC0 keyboard character result
     0xe8: () => 0,                                                             // 0x79490 profile name
     0xe9: ({ args }) => { state.inputLock = args[0] & 0xff; return 0; },       // 0x79D30 -> 0x76580
     0xf5: () => state.flag21fe24,                                              // 0x79390
@@ -257,7 +270,7 @@ export function createNatives({ db = null, assets = null, log = () => {}, game =
     }
     return { raceId: g[0], trackId: g[1], gameMode: g[2], race: race[0], track, laps: race[1], lengthPct: pct, players };
   }
-  return { call, state, missing, actions, raceSetup, gameErrors, game, perScreenHits };
+  return { call, state, missing, actions, raceSetup, gameErrors, game, perScreenHits, keyboardActive, typeText };
 }
 
 // Attach to a VM: every native id routes through `call`.

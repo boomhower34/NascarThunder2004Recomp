@@ -1,8 +1,9 @@
 // window-worker.mjs — the game window on a thread of its own (main.mjs --window): the renderer's replay of each frame
 // runs here while the game's thread steps the next one, as the browser page did in its own process (on one thread
 // the two took turns and races ran slow). Messages: in { t: "deliver", d } (a frame / UI / sound message or a string),
-// { t: "http-res", id, r }, { t: "shot", file }, { t: "pads?" }, { t: "store", k, v }; out { t: "send", d } (the page's messages: pads, acks...),
-// { t: "http", id, url }, { t: "log", m }, { t: "closed" }, { t: "ready" }, { t: "pads", pads, store }.
+// { t: "http-res", id, r }, { t: "shot", file }, { t: "pads?" }, { t: "store", k, v }, { t: "text-mode", enabled };
+// out { t: "send", d } (the page's messages: pads, acks, textInput...), { t: "http", id, url }, { t: "log", m },
+// { t: "closed" }, { t: "ready" }, { t: "pads", pads, store }.
 import { parentPort, workerData } from "node:worker_threads";
 import { writeFileSync } from "node:fs";
 import { startWindowHost } from "./window-host.mjs";
@@ -18,6 +19,7 @@ if (host) {
   host.onClose = () => parentPort.postMessage({ t: "closed" });
   parentPort.on("message", m => {
     if (m.t === "deliver") host.deliver(m.d);
+    else if (m.t === "text-mode") host.setTextMode(m.enabled);
     else if (m.t === "pads?") parentPort.postMessage({ t: "pads", pads: host.pads(), store: host.store() });
     else if (m.t === "store" && typeof m.k === "string" && m.k.startsWith("nt04.")) host.setStore(m.k, m.v);
     else if (m.t === "http-res") { const ok = pending.get(m.id); pending.delete(m.id); ok?.(m.r); }

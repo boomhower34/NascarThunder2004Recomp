@@ -6,7 +6,7 @@
  *   open(width, height, title, sdlDir) -> true | text   create the window and the context (vsync on); SDL2 from sdlDir first
  *   poll() -> [ [type, a, b], ... ]                    events since the last call: 1 quit, 2 key down (scancode),
  *                                                       3 key up, 4 resized (w, h), 5 pad button (port<<8|button, 1/0),
- *                                                       6 pad axis (port<<8|axis, value -32768..32767)
+ *                                                       6 pad axis (port<<8|axis, value -32768..32767), 7 text input (UTF-8)
  *   clear(r, g, b) / present()                          fill and show (test picture)
  *   swapInterval(n)                                     1 vsync, 0 off, -1 adaptive (returns SDL's result)
  *   gl                                                   the WebGL2 calls for webgl-shim.mjs (gl-shim.inc, gl-special.inc)
@@ -86,6 +86,8 @@ typedef struct { uint32_t type; uint8_t pad[52]; } SDL_Event;          /* 56 byt
 #define SDL_LIST(X) \
   X(int, SDL_Init, (uint32_t)) \
   X(void, SDL_Quit, (void)) \
+  X(void, SDL_StartTextInput, (void)) \
+  X(void, SDL_StopTextInput, (void)) \
   X(const char*, SDL_GetError, (void)) \
   X(int, SDL_GL_SetAttribute, (int, int)) \
   X(void*, SDL_CreateWindow, (const char*, int, int, int, int, uint32_t)) \
@@ -218,7 +220,7 @@ static const char *openWindow(int w, int h, const char *title, const char *dir) 
 #define GLRES(r, n, a) n = (r (*) a)SDL_GL_GetProcAddress(#n); if (!n) return "OpenGL is missing " #n;
   GL_LIST(GLRES) GL_SIMPLE(GLRES) GL_SPECIAL(GLRES)
   for (int i = 0; i < SDL_NumJoysticks(); i++) padAdd(i);
-  SDL_GL_GetDrawableSize(win, &W, &H); open_ = 1;
+  SDL_StartTextInput(); SDL_GL_GetDrawableSize(win, &W, &H); open_ = 1;
   return 0; }
 
 /* ------------------------------------------------------------------ the drawing thread
@@ -349,18 +351,21 @@ static napi_value n_poll(napi_env env, napi_callback_info info) {
   napi_value arr; napi_create_array_with_length(env, 0, &arr); uint32_t k = 0; if (!open_) return arr;
   SDL_Event ev;
   while (SDL_PollEvent(&ev)) {
-    int t = 0, a = 0, b = 0; const uint8_t *p = (const uint8_t*)&ev;
+    int t = 0, a = 0, b = 0; const char *text = 0; const uint8_t *p = (const uint8_t*)&ev;
     switch (ev.type) {
       case 0x100: t = 1; break;                                                        /* SDL_QUIT */
       case 0x200: if (p[12] == 6 || p[12] == 5) { SDL_GL_GetDrawableSize(win, &W, &H); t = 4; a = W; b = H; } break;   /* window resized / size changed */
       case 0x300: case 0x301: if (p[13]) break; t = ev.type == 0x300 ? 2 : 3; a = *(const int32_t*)(p + 16); break;   /* key (not repeats): scancode */
+      case 0x303: text = (const char*)(p + 12); if (*text) t = 7; break;               /* SDL_TEXTINPUT */
       case 0x651: case 0x652: t = 5; a = (*(const int32_t*)(p + 8) << 8) | p[12]; b = ev.type == 0x651; break;        /* controller button */
       case 0x650: t = 6; a = (*(const int32_t*)(p + 8) << 8) | p[12]; b = *(const int16_t*)(p + 16); break;              /* controller axis */
       case 0x605: padAdd(*(const int32_t*)(p + 8)); break;                                                            /* joystick added (device index) */
       case 0x606: padRemove(*(const int32_t*)(p + 8)); break;                                                         /* joystick removed (instance) */
     }
     if (!t) continue;
-    napi_value e; napi_create_array_with_length(env, 3, &e); napi_set_element(env, e, 0, I32(env, t)); napi_set_element(env, e, 1, I32(env, a)); napi_set_element(env, e, 2, I32(env, b));
+    napi_value e; napi_create_array_with_length(env, 3, &e); napi_set_element(env, e, 0, I32(env, t)); napi_set_element(env, e, 1, I32(env, a));
+    if (text) { napi_value s; napi_create_string_utf8(env, text, (size_t)-1, &s); napi_set_element(env, e, 2, s); }
+    else napi_set_element(env, e, 2, I32(env, b));
     napi_set_element(env, arr, k++, e);
   }
   return arr; }
@@ -429,7 +434,7 @@ static napi_value n_fullscreen(napi_env env, napi_callback_info info) {
   waitIdle(); SDL_SetWindowFullscreen(win, on ? 0x1001 : 0); SDL_ShowCursor(on ? 0 : 1); SDL_GL_GetDrawableSize(win, &W, &H); return 0; }
 static napi_value n_close(napi_env env, napi_callback_info info) {
   napi_value u; napi_get_undefined(env, &u); if (!open_) return u;
-  stopThread(); SDL_GL_DeleteContext(ctx); SDL_DestroyWindow(win); SDL_Quit(); open_ = 0; return u; }
+  stopThread(); SDL_StopTextInput(); SDL_GL_DeleteContext(ctx); SDL_DestroyWindow(win); SDL_Quit(); open_ = 0; return u; }
 
 EXPORT napi_value napi_register_module_v1(napi_env env, napi_value exports) {
   if (!resolveHost()) return exports;

@@ -5,7 +5,7 @@
 // emulator manages, and serves a live page on localhost: the game's 3D frames are drawn by the browser's GPU
 // (WebGL2, play-client.js; the emulator records the draw calls, gl-remote.mjs), the menus / HUD (UI VM) are drawn
 // here and laid over them. Keyboard and gamepads in the page drive the virtual Xbox controller (xinput-hle.mjs);
-// the key mapping is editable in the page.
+// the key mapping is editable in the page; SDL text input also feeds the game's native keyboard while editing text.
 //
 // usage: node main.mjs [Data folder] [--port 8854] [--boot flow|menu|title] [--net-host | --net-join address-or-race-id] [--net-relay relay[:port]] [--net-name n] [--net-port 27104]
 //   Data folder defaults to ./Data next to this script.
@@ -272,7 +272,10 @@ function loop() {
         if (stallProf) stallProf.stall(gap, what); else if (now - next > 30) logHitch({ gap, frame: 0, text: what }); } }
     // behind real time: run frames back to back to catch up (menu frames are cheap, and the game's sound stays
     // continuous); only a lag of over a second (slow races, long loads) is given up
-    const s0 = performance.now(); step(); const sd = performance.now() - s0; if (sd > stepMax) stepMax = sd; next += (step.periods ?? 1) * vm.frameMs; if (now - next > 1000) next = now; prefetched = false;   // (a frame may queue new code)
+    const s0 = performance.now(); step(); const sd = performance.now() - s0; if (sd > stepMax) stepMax = sd;
+    const textMode = game?.keyboardActive?.() ?? false;
+    if (textMode !== windowTextMode) { windowTextMode = textMode; gameWindow?.worker?.postMessage({ t: "text-mode", enabled: textMode }); }
+    next += (step.periods ?? 1) * vm.frameMs; if (now - next > 1000) next = now; prefetched = false;   // (a frame may queue new code)
     // a long frame in live play already moved game time on with real time (gamecode liveClock): no catching up after
     // it (the frames after a race load ran back to back at ~90 fps and reached the page in bursts)
     if (g?.liveClock && sd > 50) next = performance.now() + vm.frameMs;
@@ -521,6 +524,7 @@ function clientMsg(data) {
   if (msg.t === "hello") { remote?.reset(); ui.reset(); }
   else if (msg.t === "ack") remote?.ready();
   else if (msg.t === "pad" && g?.pads) g.pads.set(msg.port ?? 0, msg);
+  else if (msg.t === "textInput" && typeof msg.text === "string") game?.typeText?.(msg.text);
   else if (msg.t === "movieEnd") movieEnded(msg.id, msg.reason | 0);
   else if (msg.t === "hitch") logHitch(msg);
   else if (msg.t === "openControls") openAppWindow(`http://localhost:${port}/controls`, { width: 1000, height: 900 });   // (F10 in the game window)
@@ -529,7 +533,7 @@ function clientMsg(data) {
 // (src/native/window-host.mjs) and draws through OpenGL; messages go to it directly. Browser play is gone; the pages
 // left are the tools (/, /controls, /drivers, ...) and the capture viewer (/replay). NT04_WINDOW=0: no window
 // (tests that drive the game themselves).
-let gameWindow = null; const winState = { pads: [], store: {} };   // (the window's devices and settings as last reported: /window/state)
+let gameWindow = null, windowTextMode = false; const winState = { pads: [], store: {} };   // (the window's devices and settings as last reported: /window/state)
 const headless = process.env.NT04_WINDOW === "0";
 if (!headless) {
   try {

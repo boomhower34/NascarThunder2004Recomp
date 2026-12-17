@@ -45,6 +45,10 @@ profiles as the game page, nt04.wheels), sets graphics and volume, and copies th
 profiles matched by USB vendor / product). Changes reach the running page as a "storage" event (play-client listens:
 browser tabs share settings the same way).
 
+Text entry: SDL text input is forwarded to the game's keyboard-result native while it is polled by a text-entry screen.
+Printable keys are withheld from the virtual-controller mapping during that mode; Backspace and Delete are sent as
+editing keys, while navigation and confirmation keys retain their normal game controls.
+
 Overlays in the window (done): the race board (F4 / F6) from the markup play-client writes, laid out and filled by
 src/native/window-overlay.mjs with a system TrueType font (src/native/ttf.mjs: Segoe UI / Arial / DejaVu, NT04_FONT),
 drawn as a texture after the page's last draw of a frame; the status line on F9.

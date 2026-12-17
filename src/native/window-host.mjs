@@ -155,7 +155,7 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
   vm.runInContext(src, context, { filename: "play-client.js" });
 
   // ---- the loop: events -> page, animation callbacks, present (vsync paces it)
-  let closed = false, alt = false, full = false;
+  let closed = false, alt = false, full = false, textMode = false;
   const key = (type, sc) => { const code = CODES[sc]; if (!code) return; const e = { type, code, key: code, repeat: false, preventDefault() {}, stopPropagation() {}, target: document.body, ctrlKey: false, shiftKey: false, altKey: false };
     for (const f of listeners.get(type) ?? []) f(e); for (const f of listeners.get("doc:" + type) ?? []) f(e); };
   // ---- the page's HTML overlays, which no browser lays out here (window-overlay.mjs): the race board, the status line (F9)
@@ -206,6 +206,10 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
     if (a === 68 || (a === 40 && alt)) { setFull(!full); return; }   // (F11 / Alt+Enter: full screen)
     if (a === 67 && menu) { menu.toggle(); return; }   // (F10: the settings menu, window-settings.mjs)
     if (menu?.open) { menu.key(CODES[a]); return; }   // (the menu has the keyboard while open)
+    const code = CODES[a];
+    if (textMode && (code === "Backspace" || code === "Delete")) { onSend(JSON.stringify({ t: "textInput", text: code === "Backspace" ? "\b" : "\x7f" })); return; }
+    if (textMode && code && (/^(Key[A-Z]|Digit[0-9]|Numpad[0-9])$/.test(code) || ["Space", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash",
+      "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash"].includes(code))) return;
     if (a === 66) showStatus = !showStatus;   // (F9: the status line)
     key("keydown", a); if (a === 16) audio = audioCfg();   // (M: the page's mute toggle writes nt04.audio)
   };
@@ -234,6 +238,7 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
       if (t === 2) keyDown(a);
       else if (t === 3) { if (a === 226 || a === 230) alt = false; key("keyup", a); }
       else if (t === 4) { W = a; H = b; canvas.width = W; canvas.height = H; canvas.clientWidth = W; canvas.clientHeight = H; for (const f of listeners.get("resize") ?? []) f({}); }
+      else if (t === 7 && b) onSend(JSON.stringify({ t: "textInput", text: b }));
     }
     const now = performance.now(), fs = rafs; rafs = [];
     for (const f of fs) { try { f(now); } catch (e) { report(e); } }
@@ -269,6 +274,7 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
     setStore: (k, v) => { if (v == null) delete store[k]; else store[k] = String(v); storeDirty = true;
       if (k === "nt04.audio") audio = audioCfg();
       for (const f of listeners.get("storage") ?? []) try { f({ key: k, newValue: v == null ? null : String(v), storageArea: localStorage }); } catch (e) { report(e); } },
+    setTextMode: on => { textMode = !!on; },
   };
   return api;
 }
