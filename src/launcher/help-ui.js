@@ -6,6 +6,9 @@
   const go = tab => `<a href="#" data-go="${tab}">${NAMES[tab] ?? tab[0].toUpperCase() + tab.slice(1)} tab</a>`;
   const k = s => `<kbd>${s}</kbd>`;
   const T = [
+    { id: "achievements", title: "Achievements", tags: "achievement unlock qualifying career", body: `
+      <p>Achievements unlock as you play and appear briefly in the game window. See the ${go("achievements")} for your progress.</p>
+      <p>Reach the career hub (including by loading a career) or complete a timed qualifying lap to earn the first two. Progress is kept with the active preset's saves and is not awarded retroactively.</p>` },
     { id: "start", title: "Getting started", tags: "play start game port intro title menu", body: `
       <p>The launcher starts the game in a window of its own. Everything you set up here (drivers, teams, sponsors, tracks, schedules, career rules) is applied to the game when it starts. The game's own files are never changed, so you can always get the plain game back.</p>
       <ol>

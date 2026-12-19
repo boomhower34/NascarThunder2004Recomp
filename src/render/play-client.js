@@ -1218,7 +1218,7 @@ function connect() {
   ws.onopen = () => { status.textContent = "connected"; ws.send(JSON.stringify({ t: "hello" })); sendPad(true); };
   ws.onmessage = e => {
     if (typeof e.data !== "string") { const k = new DataView(e.data).getUint32(0, true); hnote(k === 0x55495549 ? "ui msg" : k === 0x44554149 ? "sound msg" : "3D msg", e.data.byteLength); }
-    if (typeof e.data === "string") { const m = JSON.parse(e.data); if (m.t === "info") info = m.text; else if (m.t === "race") raceBoard.update(m); else if (m.t === "rumble") setRumble(m.port | 0, m.left | 0, m.right | 0); else if (m.t === "replaced") replaced = true; else if (m.t === "movie") startMovie(m); else if (m.t === "version" && typeof CLIENT_VERSION !== "undefined" && m.v !== CLIENT_VERSION) { replaced = true; location.reload(); } return; }
+    if (typeof e.data === "string") { const m = JSON.parse(e.data); if (m.t === "info") info = m.text; else if (m.t === "race") raceBoard.update(m); else if (m.t === "achievement") achievementToast(m.title); else if (m.t === "rumble") setRumble(m.port | 0, m.left | 0, m.right | 0); else if (m.t === "replaced") replaced = true; else if (m.t === "movie") startMovie(m); else if (m.t === "version" && typeof CLIENT_VERSION !== "undefined" && m.v !== CLIENT_VERSION) { replaced = true; location.reload(); } return; }
     const kind = new DataView(e.data).getUint32(0, true);
     if (kind === 0x55495549) { if (frameQueue.length) frameQueue.push({ ui: e.data }); else uiMessage(e.data); }   // "IUIU": UI overlay (in order with queued frames)
     else if (kind === 0x44554149) audioMessage(e.data);               // "IAUD": mixed game audio
@@ -1831,6 +1831,26 @@ addEventListener("keydown", e => { if (!movie?.skippable || e.repeat) return; if
 // race-hud.mjs (server) sends { t: "race", board, points, lap, laps, ... } twice a second during a race. Drawn as a
 // panel at the top right of the picture (clear of the game's own position / lap plate, tach and lap times): F4 shows / hides it, F6 (or the tabs) goes running order -> race points -> season standings (Season / Career only).
 // The top 10 are listed, then the player's car with the cars around it.
+const achievementToast = (() => {
+ const queue = [];
+ let el = null, showing = false;
+ function next() {
+   if (!queue.length) { showing = false; return; }
+   showing = true;
+   if (!el) {
+     el = document.createElement("div"); el.id = "achievementToast";
+     Object.assign(el.style, { position: "fixed", zIndex: "20", top: "5%", left: "50%", transform: "translateX(-50%)",
+       padding: "12px 20px", background: "rgba(8,10,14,.92)", color: "#ffd24a", border: "1px solid #ffd24a",
+       borderRadius: "8px", font: "bold 16px system-ui,sans-serif", pointerEvents: "none" });
+     document.body.appendChild(el);
+   }
+   el.textContent = `Achievement unlocked: ${queue.shift()}`;
+   el.style.display = "block";
+   setTimeout(() => { el.style.display = "none"; el.textContent = ""; next(); }, 5000);
+ }
+ return title => { queue.push(String(title)); if (!showing) next(); };
+})();
+
 const raceBoard = (() => {
   let el = null, last = null, tab = "board", visible = true;
   try { visible = localStorage.getItem("nt04.board") !== "off"; tab = ["points", "season", "pits"].includes(localStorage.getItem("nt04.boardTab")) ? localStorage.getItem("nt04.boardTab") : "board"; } catch {}

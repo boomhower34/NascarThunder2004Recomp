@@ -33,6 +33,7 @@ import { createTracks } from "./src/launcher/tracks-server.mjs";
 import { createSchedules } from "./src/launcher/schedules-server.mjs";
 import { createCareer } from "./src/launcher/career-server.mjs";
 import { createSponsors } from "./src/launcher/sponsors-server.mjs";
+import { achievementList } from "./src/game/achievements.mjs";
 import { createMusic } from "./src/launcher/music-server.mjs";
 import { findClang, findNativeTools, nativeName } from "./src/cpu/recomp.mjs";
 import { openAppWindow, localUrl } from "./src/launcher/app-window.mjs";
@@ -237,6 +238,7 @@ const server = http.createServer(async (req, res) => {
       const which = url.searchParams.get("which"), since = url.searchParams.get("since");
       const log = which === "game" ? game?.log : job?.log; return json(res, 200, log ? logView(log, since) : { lines: [], next: 0 });
     }
+    if (req.method === "GET" && p === "/api/achievements") return json(res, 200, achievementList(join(presetDir(active()), "save")));
     if (req.method === "POST" && p === "/api/settings") { const b = await body(req); for (const k of Object.keys(DEFAULTS)) if (b[k]) settings[k] = { ...settings[k], ...b[k] }; saveSettings(); return json(res, 200, { ok: true }); }
     if (p === "/api/career-money" && req.method === "GET") return json(res, 200, await requestCareerMoney());
     if (p === "/api/career-money" && req.method === "POST") {
@@ -418,7 +420,7 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
 @media (max-width:600px){header,nav,main{padding-left:16px;padding-right:16px}}
 </style></head><body>
 <header><div><h1>NASCAR <b>Thunder</b> 2004</h1><div class="sub">Launcher</div></div><div class="pbar"><label>Preset <select id="psel"></select></label><a href="#" id="pmanage">manage</a></div></header>
-<nav><button data-tab="play" class="on">Play</button><button data-tab="music">Music</button><button data-tab="cheat">Cheat</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
+<nav><button data-tab="play" class="on">Play</button><button data-tab="achievements">Achievements</button><button data-tab="music">Music</button><button data-tab="cheat">Cheat</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
 <main>
 <section id="play" class="on">
   <div class="card"><h2>Game</h2>
@@ -440,6 +442,11 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
     <p class="hint">The game opens in its own window once it has started. Captures (F9 with <code>?capture=1</code>) can be viewed at <a id="greplay" href="#" target="_blank">/replay</a> while the game runs.</p>
     <p class="hint" id="gnodata" style="display:none;color:var(--bad)">The game's files are not set up yet: see <a href="#" id="gtosetup">Setup → Game files</a>.</p>
     <pre class="log" id="glog"></pre></div>
+</section>
+<section id="achievements">
+  <div class="card"><div class="row"><h2>Achievements</h2><button class="btn" id="achRefresh">Refresh</button></div>
+    <p class="hint">Progress belongs to this preset. Unlocks are recorded while playing with this version.</p>
+    <div id="achList" aria-live="polite"></div></div>
 </section>
 <section id="music">
   <div class="card"><h2>Custom music</h2>
@@ -539,7 +546,20 @@ const $ = id => document.getElementById(id);
 let st = null, glogNext = 0, ulogNext = 0, ujob = 0;
 const api = async (path, data) => { const r = await fetch(path, data === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) }); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; };
 const say = e => alert(e.message || e);
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => { document.querySelectorAll("nav button, section").forEach(x => x.classList.remove("on")); b.classList.add("on"); $(b.dataset.tab).classList.add("on"); if (b.dataset.tab === "cstats") csShow(); if (b.dataset.tab === "cheat") moneyRequest(); });
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { document.querySelectorAll("nav button, section").forEach(x => x.classList.remove("on")); b.classList.add("on"); $(b.dataset.tab).classList.add("on"); if (b.dataset.tab === "cstats") csShow(); if (b.dataset.tab === "achievements") showAchievements(); if (b.dataset.tab === "cheat") moneyRequest(); });
+async function showAchievements() {
+  const list = $("achList"); list.textContent = "Loading...";
+  try {
+    const entries = await api("/api/achievements"); list.replaceChildren();
+    for (const a of entries) {
+      const card = document.createElement("div"), title = document.createElement("h3"), desc = document.createElement("p"), status = document.createElement("span");
+      card.className = "pcard"; card.style.marginTop = "10px"; title.textContent = a.title; desc.textContent = a.description;
+      status.className = "pill" + (a.unlockedAt ? " ok" : ""); status.textContent = a.unlockedAt ? "Unlocked " + new Date(a.unlockedAt).toLocaleDateString() : "Locked";
+      card.append(title, desc, status); list.append(card);
+    }
+  } catch (e) { list.textContent = "Could not load achievements: " + e.message; }
+}
+$("achRefresh").onclick = showAchievements;
 // Career stats tab: the Drivers page and the silly season report (the same pages as the game page's), embedded
 let csPage = "drivers"; try { csPage = localStorage.getItem("csPage") || "drivers"; } catch {}
 const CS_HINT = { drivers: "Every driver's ratings, track skills, this season's stats and career totals. Live while the game runs a season or career; otherwise as your season or career was when last loaded or saved.",

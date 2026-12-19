@@ -161,7 +161,11 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
     for (const f of listeners.get(type) ?? []) f(e); for (const f of listeners.get("doc:" + type) ?? []) f(e); };
   // ---- the page's HTML overlays, which no browser lays out here (window-overlay.mjs): the race board, the status line (F9)
   const pageReset = context.stateReset;
-  let ov = null, ovDraw = null, boardKey = "", statusKey = "", timingKey = "", showStatus = false;
+  let ov = null, ovDraw = null, boardKey = "", statusKey = "", timingKey = "", toastKey = "", showStatus = false;
+  const toastText = () => {
+    const el = document.body.children.find(e => e.id === "achievementToast");
+    return el?.style.display === "block" ? String(el.textContent) : "";
+  };
   const drawOverlays = () => {
     if (!ov) { ov = new Overlays(); if (!ov.ok) log("game window: no system font found for the leaderboard (NT04_FONT=<file.ttf>)"); ovDraw = overlayDrawer(gl); }
     if (!ov.ok) return;
@@ -175,6 +179,9 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
     const tk = showStatus && T.text ? `${spx}|${T.text}` : "";   // (the window's own timing, a line above it)
     if (tk !== timingKey) { timingKey = tk; ovDraw.set("timing", tk ? ov.line(T.text, spx) : null); }
     if (timingKey) { const [, sh] = ovDraw.size("status"), [, th] = ovDraw.size("timing"); list.push(["timing", 8, H - sh - th - 12]); }
+    const text = toastText(), tkey = text && `${H}|${text}`;
+    if (tkey !== toastKey) { toastKey = tkey; ovDraw.set("toast", tkey ? ov.line(text, Math.max(14, Math.min(28, H / 48))) : null); }
+    if (toastKey) { const [tw] = ovDraw.size("toast"); list.push(["toast", (W - tw) / 2, Math.max(8, H * 0.05)]); }
     if (menu.open) {
       if (menu.dirty && (performance.now() - menuAt > 33 || menuKey !== `${W}x${H}`)) { menu.dirty = false; menuAt = performance.now(); menuKey = `${W}x${H}`; ovDraw.set("menu", menu.render(W, H)); }
       const [mw, mh] = ovDraw.size("menu"); if (mw) list.push(["menu", (W - mw) / 2, (H - mh) / 2]); menuShown = true;
@@ -240,7 +247,7 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
     for (const f of fs) { try { f(now); } catch (e) { report(e); } }
     try { menu.tick(now); } catch (e) { report(e); }
     // the menu changed (or closed) while the page draws nothing (a still screen): the last picture again, with it
-    if (!gl.__drawn && (menu.open ? menu.dirty && now - menuAt > 33 : menuShown)) { try { context.show?.(); } catch (e) { report(e); } gl.__drawn = 1; }
+    if (!gl.__drawn && ((menu.open ? menu.dirty && now - menuAt > 33 : menuShown) || toastText() !== (toastKey ? toastKey.slice(toastKey.indexOf("|") + 1) : ""))) { try { context.show?.(); } catch (e) { report(e); } gl.__drawn = 1; }
     const t1 = performance.now();
     const drew = !!gl.__drawn, glAtT1 = T.gl;   // (the overlays' own calls after this are not the page's)
     if (gl.__drawn) { try { drawOverlays(); } catch (e) { report(e); } gl.__drawn = 0; gl.__present(); }   // (only when something was drawn: a swap per pass would busy the thread)

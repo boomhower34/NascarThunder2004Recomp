@@ -36,6 +36,7 @@ import { toInt16 } from "./xbox/audio-mix.mjs";
 import { BUTTON } from "./xbox/xinput-hle.mjs";
 import { RaceBot } from "./game/race-bot.mjs";
 import { createRaceHud } from "./game/race-hud.mjs";
+import { createAchievements, observeAchievements } from "./game/achievements.mjs";
 import { createFieldSpread } from "./game/field-spread.mjs";
 import { skipMusic } from "./game/music-skip.mjs";
 import { createRaceRelationshipCheat } from "./game/race-relationship-cheat.mjs";
@@ -71,6 +72,18 @@ const [group, screen, args] = boot === "flow" ? ["flow", 0, []] : boot === "titl
 const seed = process.env.NT04_SEED ? Number(process.env.NT04_SEED) >>> 0 : (Date.now() ^ (Math.random() * 2 ** 32)) >>> 0;
 const game = openScreen(dataDir, group, screen, { args, time: 0, seed });
 const vm = game.vm, g = game.game?.game ?? null;
+let achievements = null, achievementRetry = 0;
+try { if (g) achievements = createAchievements(g.saveDir); }
+catch (e) { console.error(`achievements: ${e.message}`); }
+function checkAchievements(state) {
+  if (!achievements || Date.now() < achievementRetry) return;
+  try {
+    for (const a of observeAchievements(achievements, state)) {
+      console.log(`achievement unlocked: ${a.title}`);
+      client?.send(JSON.stringify({ t: "achievement", title: a.title }));
+    }
+  } catch (e) { console.error(`achievements: ${e.message}`); achievementRetry = Date.now() + 5000; }
+}
 process.on("message", message => {
   if (message?.type !== "career-money") return;
   try {
@@ -241,11 +254,12 @@ function step0() {
   if (g?.d3d) g.d3d.oneWait = process.env.NT04_REPLAY60 !== "0" && vm.screens.some(x => x.group === 3 && x.screen === 3);
   const w = g?.d3d ? g.d3d.waits - (step.waits0 ?? g.d3d.waits) : 1; step.periods = Math.min(4, Math.max(1, w)); if (g?.d3d) step.waits0 = g.d3d.waits;
   vm.frame(step.periods * vm.frameMs); frames += step.periods;   // (the status line's game fps: 60 = real time)
+  if (g) checkAchievements({ screens: vm.screens });
   if (g?.dsound) audioParts.push(g.dsound.drainAudio());
   if (client && (++uiCount % 2 === 0 || step.periods > 1)) sendUI();   // (every frame at 30 fps)
   if (client) sendAudio();   // sound every frame (~17 ms of it): the page's player can keep a shorter buffer
   if (client && g?.pads) sendRumble();
-  if (client && hud && frames % 2 === 0) sendRace();   // (line crossings timed to 33 ms; a message goes out every ~450 ms)
+  if (hud && g.stepNo % 2 === 0) sendRace();   // (line crossings timed to 33 ms; a message goes out every ~450 ms)
   else if (!client && audioParts.length > 4) audioParts.length = 0;
   if (g?.mem) { hudStartFix(); tyreDiag(); fieldSpread?.tick(); raceRelationshipCheat?.tick(); }
 }
@@ -372,7 +386,7 @@ function hudStartFix() {
     }
   } catch {}
 }
-function sendRace() { let m = null; try { m = hud.sample(g.stepNo * vm.frameMs); } catch (e) { if (!sendRace.warned) { sendRace.warned = true; console.log("race hud:", e.message); } } if (m) client.send(JSON.stringify(m)); }
+function sendRace() { let m = null; try { m = hud.sample(g.stepNo * vm.frameMs); } catch (e) { if (!sendRace.warned) { sendRace.warned = true; console.log("race hud:", e.message); } } if (m) { checkAchievements({ race: m }); client?.send(JSON.stringify(m)); } }
 function sendUI() { const msg = ui.frame(vm, game.assets); if (msg) client.send(msg); }
 function sendInfo() {
   if (!client) return;

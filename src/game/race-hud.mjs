@@ -10,7 +10,7 @@
 // (slot = car record +0x0C; car records at 0x2951E0, 0x5C0 apart):
 //   +0x00 race state (2 AI racing, 3 the player racing, 5 pit-in, 6 in the stall, 7 past the checkered flag (then 5 / 6
 //         again: the cars go down pit road after the race), 10 grid / caution
-//         line-up), +0x30 speed (ft/s; sent as mph), +0x50 race distance in laps (float: laps + lap fraction; the live gaps), +0x54 time into the current lap (9999 before the line),
+//         line-up, 15 qualifying), +0x30 speed (ft/s; sent as mph), +0x50 race distance in laps (float: laps + lap fraction; the live gaps), +0x54 time into the current lap (9999 before the line),
 //   +0x5C low 16 bits laps started, +0x5E running position (0 = leader)
 // Who is in which slot: the car record's +0x36 (u16) is the car's number (slot 0, the player's: 20 = CARS CRID 32,
 // PLID 0); the field's cars (CRIDs) are listed at 0x2DD200, 16 bytes apart; the car with that number among them is
@@ -83,7 +83,8 @@ export function createRaceHud(g) {
     // only while the race process runs (game process 1 in state 10): the race table stays in memory afterwards, with
     // its cars in state 7, and kept the last race's board up over the menus
     let inRace = true; try { if (g.processState) inRace = g.processState(1) === 10; } catch { inRace = true; }
-    const active = inRace && rt && states.filter(s => s >= 1 && s <= 11).length >= Math.max(1, N - 2);   // (11: the caution's cool-down / wreck replay)
+    const qualifying = sess === 1 && (states[0] === 15 || (states[0] === 7 && race?.rt === rt && race?.sess === 1));
+    const active = inRace && rt && (qualifying || states.filter(s => s >= 1 && s <= 11).length >= Math.max(1, N - 2));   // (11: the caution's cool-down / wreck replay)
     // Not racing: the board goes away, but what it has gathered (laps led, pit stops, lap times) is kept for the same
     // race coming back, as from the pause menu (the race process leaves state 10 while paused). It used to start over:
     // after a pause the pit stops were gone and every lap so far went to the leader of the moment (2026-12-03).
@@ -106,14 +107,14 @@ export function createRaceHud(g) {
     // the race's own lap count (0x136F0 reads [0x28A556]; the finish and caution-finish checks use it), so a career's
     // or season's race length setting is right too; the DB estimate only if it is not set
     { let n = 0; try { n = r16(0x28a556); } catch {} if (n >= 1 && n <= 5000) race.laps = n; }
-    const R = race, cars = [];
+    const R = race, cars = []; let playerLapCompleted = false;
     for (let k = 0; k < N; k++) {
       const b = rt + k * STRIDE, w = r32(b + 0x5c), laps = w & 0xffff, pos = w >>> 16;
       // lap times: a lap just completed (one more lap started since the last sample) between two valid readings of the
       // time into the lap (9999 before the first line, e.g. leaving pit road at the start of a practice session)
       { const t54 = f32(b + 0x54), p = R.prevT[k];
         if (laps === R.lapsSeen[k] + 1 && R.prevMs != null && p >= 0 && p < 9000 && t54 >= 0 && t54 < 9000) {
-          const lt = p + (ms - R.prevMs) / 1000 - t54; if (lt > 5 && lt < 3600) { R.lastLap[k] = lt; if (R.bestLap[k] == null || lt < R.bestLap[k]) R.bestLap[k] = lt; R.timedLaps[k]++; } }
+          const lt = p + (ms - R.prevMs) / 1000 - t54; if (lt > 5 && lt < 3600) { R.lastLap[k] = lt; if (R.bestLap[k] == null || lt < R.bestLap[k]) R.bestLap[k] = lt; R.timedLaps[k]++; if (k === 0 && sess === 1) playerLapCompleted = true; } }
         R.prevT[k] = t54; }
       // the line: laps started went up (lap 1 starts at the green); its time is kept per lap for the gaps
       if (laps > R.lapsSeen[k]) { for (let L = R.lapsSeen[k] + 1; L <= laps; L++) { R.cross[k][L] = ms; if (caution) R.yellow[k][L] = true; } R.lapsSeen[k] = laps; }
@@ -163,7 +164,7 @@ export function createRaceHud(g) {
     // laps led: when the leader starts lap L (L >= 2), lap L - 1 was led by him
     const lead = cars[0];
     if (lead.laps >= 2 && lead.laps > R.lastLeaderLap) { const d = R.slots?.[lead.k] ?? `slot${lead.k}`; for (let L = Math.max(2, R.lastLeaderLap + 1); L <= lead.laps; L++) R.led.set(d, (R.led.get(d) ?? 0) + 1); R.lastLeaderLap = lead.laps; }
-    if (ms - lastSent < 450) return null; lastSent = ms;
+    if (!playerLapCompleted && ms - lastSent < 450) return null; lastSent = ms;
     const who = k => { const d = R.slots?.[k]; const r = d != null ? R.drv.get(d) : null, c = d != null ? R.car.get(d) : null;
       return { driver: d ?? null, name: r ? `${R.clean(r.FNAM)} ${R.clean(r.LNAM)}`.trim() : `Car ${k + 1}`, short: r ? R.clean(r.LNAM) : `Car ${k + 1}`, num: c ? R.clean(c.CNMD ?? c.CNUM) : "" }; };
     // practice / qualifying / happy hour: lap times, fastest first (cars without a timed lap last, most laps first)

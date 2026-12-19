@@ -39,10 +39,10 @@ The launcher's **Help** tab covers everything else: controls, graphics options, 
   most 20 minutes). The library is shared across presets; restart the game after changes. Custom tracks are always
   included regardless of the game's playlist settings. Click the right stick (R3) to skip a track; if R3 is assigned
   to the leaderboard, it also cycles the visible leaderboard tabs.
+- **Achievements:** in-game unlock notifications and a launcher list, kept with each preset's saves. Reach the career
+  hub or complete a timed qualifying lap to earn the first two; existing progress is not awarded retroactively.
+- **Cheat:** change career money or temporarily make other drivers allies or rivals during a race.
 - **Also:** unlock everything, online races, a live leaderboard, steering wheel support, render scale /
-- **Also:** the **Unlucky Day** cheat (every driver in a race becomes your rival) and **Lucky Day** (every driver
-  becomes your ally), unlock everything, online races,
-  a live leaderboard, steering wheel support, render scale /
   antialiasing / texture filtering, and AI picture upscaling.
 
 ## How it works
@@ -107,7 +107,7 @@ node launcher.mjs                                                    # the launc
 Optional: Python 3 with numpy and pillow for picture upscaling (`python/upscale_textures.py`; AI models also need
 PyTorch and spandrel).
 
-Self-tests: `node tests/x86-simd-selftest.mjs`, `node tests/uis-vm-selftest.mjs Data` (a few minutes), and
+Self-tests: `node tests/achievements-selftest.mjs`, `node tests/x86-simd-selftest.mjs`, `node tests/uis-vm-selftest.mjs Data` (a few minutes), and
 `node tests/nascar-db-selftest.mjs Data [queries.json]`.
 
 ### Release packages

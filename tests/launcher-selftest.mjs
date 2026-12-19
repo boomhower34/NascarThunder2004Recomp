@@ -34,9 +34,14 @@ test("launcher starts and serves separate Music and Cheat tabs", { timeout: 9000
   assert.equal(nav?.length, 1);
   assert.match(nav[0], /data-tab="music"/);
   assert.match(nav[0], /data-tab="cheat"/);
+  assert.match(nav[0], /data-tab="achievements"/);
+  assert.match(page, /<section id="achievements">/);
   assert.match(page, /<section id="music">[\s\S]*?<ul id="musicList"><\/ul>\s*<\/div>\s*<\/section>\s*<section id="cheat">/);
   assert.match(page, /id="cmoneyAdd"/);
   assert.match(page, /id="cmoneyRemove"/);
+  const achievements = await fetch(`http://127.0.0.1:${port}/api/achievements`);
+  assert.equal(achievements.status, 200);
+  assert.deepEqual((await achievements.json()).map(a => a.id), ["career", "qualifying"]);
   const unavailable = await fetch(`http://127.0.0.1:${port}/api/career-money`);
   assert.equal(unavailable.status, 400);
   assert.match((await unavailable.json()).error, /Start the game/);
