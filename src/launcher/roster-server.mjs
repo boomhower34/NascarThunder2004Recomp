@@ -46,7 +46,7 @@
 //   DELETE /api/roster/carpaint?ctid=<CTID>   back to the game's paint
 //   GET  /api/roster/carpaint?ctid=<CTID>[&src=1]   the replaced paint (src: the picture as given)
 //   GET  /api/roster/base?kind=portrait|closeup|number|paint|pitSign|crew|pitBox&n=<entry or car id>   PNG from the game's files (crew: the car's uniform sheet at 4x; pitBox: the pit box sheet at 3x)
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { openDatabases } from "../game/nascar-db.mjs";
 import { parseTerf } from "../game/terf.mjs";
@@ -65,6 +65,13 @@ const LIMITS = { poid: 255, team: 254 };                                        
 
 export function createRoster({ here, data, user = here }) {   // (user: the preset's folder, launcher.mjs)
   const root = join(user, "roster"), file = join(root, "roster.json");
+  // portrait numbers in use: every roster entry's (drivers, rookies, the game's drivers) and every picture already in
+  // roster/textures (a new entry must never land on someone's pictures: a new rookie showed Sterling Marlin's, whose
+  // game-driver entry the rookie list did not look at)
+  const poidsInUse = (roster, ...skip) => { const s = new Set();
+    for (const d of [...(roster.drivers ?? []), ...(roster.rookies ?? []), ...(roster.gameDrivers ?? [])]) if (!skip.includes(d) && Number.isInteger(d.poid)) s.add(d.poid);
+    for (const k of ["uis_drpo", "uis_drps"]) { try { for (const f of readdirSync(join(root, "textures", k))) { const n = parseInt(f, 10); if (n > 0 && !skip.some(d => d?.poid === n)) s.add(n); } } catch {} }
+    return s; };
   const P = {
     portrait: d => join(root, "textures", "uis_drpo", `${d.poid}.png`),
     closeup: d => join(root, "textures", "uis_drps", `${d.poid}.png`),
@@ -124,7 +131,7 @@ export function createRoster({ here, data, user = here }) {   // (user: the pres
       ratings: Object.fromEntries(["speed", "control", "defense", "aggression", "durability"].map(k => [k, int(input.ratings?.[k], 0, 100, 80)])),
       trackSkills: Object.fromEntries([0, 1, 2, 3].map(k => [k, int(input.trackSkills?.[k], 0, 100, 80)])),
       template: tpl.CRID,
-      poid: old?.poid ?? next(IDS.poid, used(x => x.poid), LIMITS.poid),
+      poid: old?.poid ?? next(IDS.poid, poidsInUse(roster, old), LIMITS.poid),
       car: { crid: old?.car?.crid ?? next(IDS.car, new Set([...allCar, ...used(x => x.car?.crid)])), number: int(input.car?.number, 0, 999, tpl.CNUM),
              team: null, make: int(input.car?.make, 0, 3, tpl.CMDL), class: [1, 2, 3, 4].includes(+input.car?.class) ? +input.car.class : 1 },   // 3: Busch, 4: the rookie pool (careers' silly season)
       paint: input.paint === "custom" ? "custom" : "copy", schemeName: s(input.schemeName, 38), paintLayout: LAYOUTS[input.paintLayout] ? input.paintLayout : "game",
@@ -199,7 +206,7 @@ export function createRoster({ here, data, user = here }) {   // (user: the pres
       ratings: Object.fromEntries(["speed", "control", "defense", "aggression", "durability"].map(k => [k, int(input.ratings?.[k], 0, 100, c.ratings[k])])),
       trackSkills: Object.fromEntries([0, 1, 2, 3].map(k => [k, int(input.trackSkills?.[k], 0, 100, c.trackSkills[k] ?? 80)])),
       template: c.crid, car: { crid: c.crid, number, make: c.make, class: [1, 2, 3, 4].includes(+input.car?.class) ? +input.car.class : c.class },
-      poid: old?.poid ?? (input.ownPortrait ? next(IDS.poid, taken(x => x.poid), LIMITS.poid) : null), portrait: !!old?.portrait,
+      poid: old?.poid ?? (input.ownPortrait ? next(IDS.poid, poidsInUse(roster, old), LIMITS.poid) : null), portrait: !!old?.portrait,
       numberArt: old?.numberArt ?? (needArt ? next(IDS.number, taken(x => x.numberArt)) : null), numberPic,
       numberStyle: { font: ["sans", "serif", "block", "script"].includes(input.numberStyle?.font) ? input.numberStyle.font : "sans", fill: hex(input.numberStyle?.fill) ?? "#ffffff", outline: hex(input.numberStyle?.outline) ?? "#c00000", italic: true },
       pitSign: ["made", "custom"].includes(input.pitSign) ? input.pitSign : "copy", pitText: s(input.pitText, 24),
@@ -223,7 +230,7 @@ export function createRoster({ here, data, user = here }) {   // (user: the pres
     const int = (v, lo, hi, def) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def; };
     const rookies = roster.rookies ??= [], old = rookies.find(r => r.id === input.id);
     const taken = new Set([...base().tables.get("DRVR").rows.map(r => r.DRID), ...roster.drivers.map(d => d.id), ...rookies.filter(r => r !== old).map(r => r.id)]);
-    const poids = new Set([...roster.drivers.map(d => d.poid), ...rookies.filter(r => r !== old).map(r => r.poid)]);
+    const poids = poidsInUse(roster, old);
     const next = (start, set, max) => { let i = start; while (set.has(i)) i++; if (i > max) throw new Error("no free id left"); return i; };
     return {
       id: old?.id ?? next(IDS.rookie, taken, ROOKIE_MAX), poid: old?.poid ?? next(IDS.poid, poids, LIMITS.poid), portrait: !!old?.portrait,
