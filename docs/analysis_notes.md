@@ -5449,3 +5449,11 @@ a second recorder fed the same calls and every message compared byte for byte).
   - their 23 gameDrivers added (no id overlapped ours: 34, 17, 6, 18). Their portrait numbers 100-121 clashed with ours (100, 105-110), so their pictures got free numbers 111-132 (uis_drpo and uis_drps copied under the new names, poid changed to match). Kitt Paint (poid 0) has no picture of its own.
   - their car 14 scheme ("Unused Paint Scheme", layout game) added as our 4th car 14 scheme: carx_14_4.png / .src.png. Our carx_14_1-3 are kept.
   - The launcher's roster API loads 27 gameDrivers.
+
+## 2026-12-19 — 120 fps: the clock ran double speed in 30 fps scenes; pictures at uneven times
+- Run 21:53 UTC, a 165 Hz screen with vsync:
+  - Race (screen 10/0): 60 game frames, 91-115 pictures a second, 0-13 waits, about 1.25 ahead.
+  - From 21:53:09: a 2-vblank scene (screens 3/11 3/13 2/1 3/1, game 60 fps but 30 frames sent): 30 frames, 30 waits a second, 0.3 ahead. Each frame took 2 steps of real time but counted as one in the page's clock, so the clock ran at twice the speed, reached each frame early and waited: stop-go motion.
+- Fix: frames are stamped with game time in 60 Hz periods (main.mjs g.periodNo += step.periods before vm.frame; gl-remote `step` = periodNo), so a 2-vblank frame spans 2 clock steps.
+- Pictures: each one costs the page 8-11 ms (thousands of draws, at scale 1 too), so 120 makes only about 100 a second. On a 165 Hz screen they land on 1 or 2 refreshes unevenly. The lite threshold was raised to 1.7 pictures per frame, so 120 falls back to an even 60 instead.
+- Also: at 60 fps on a 165 Hz screen with vsync each frame stays 2 or 3 refreshes (165 / 60 = 2.75): built-in judder. A 120 Hz (or 60 Hz) desktop mode shows every frame for the same time.

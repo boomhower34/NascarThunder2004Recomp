@@ -1071,7 +1071,7 @@ function framePass(f, quiet = false) {
 // blend restarted from N-1 whenever a frame arrived, so every early or late frame moved everything forward or back.)
 // Frames that are held (the loading screen) or 4:3 pictures are drawn as at 60.
 const STEP_MS = 1000 / 60, AHEAD = 1.25;
-// Too heavy: if the graphics card can't draw clearly more pictures than the game makes (under 1.3x for 2 s in a row:
+// Too heavy: if the graphics card can't draw clearly more pictures than the game makes (under 1.7x for 2 s in a row, so pictures come at uneven times:
 // a high render scale with antialiasing; the player's PC at 4x / 8x MSAA / vsync at 165 Hz drew ~50 a second, fewer
 // than the game's 60, which shook worse than 60 fps), the in-between pictures stop (lite): each game frame is drawn
 // once, on the steady clock. Shown in F9 and next to Frame rate in F10; any graphics change tries again.
@@ -1095,7 +1095,7 @@ function frameHead(d) {
 function interpClock(now) {
   const dt = Math.min(100, Math.max(0, now - interp.lastNow)); interp.lastNow = now;
   if (now - interp.secT >= 1000) {   // (pictures drawn against game frames taken in, each second)
-    if (interp.secT && gfx.fps === 120 && !interp.lite && interp.framesN >= 50 && interp.drawN < interp.framesN * 1.3) interp.lowSecs++; else interp.lowSecs = 0;
+    if (interp.secT && gfx.fps === 120 && !interp.lite && interp.framesN >= 50 && interp.drawN < interp.framesN * 1.7) interp.lowSecs++; else interp.lowSecs = 0;
     if (interp.lowSecs >= 2) { interp.lite = true; interp.liteRate = interp.drawN; try { localStorage.setItem("nt04.fpsNote", JSON.stringify({ rate: interp.drawN })); } catch {} }
     interp.secT = now; interp.drawN = interp.framesN = 0; }
   const c = interp.cur; if (!c) return;

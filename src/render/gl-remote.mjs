@@ -350,7 +350,7 @@ export class RemoteRenderer extends NullRenderer {
     // fit43: the race loading screen is up ([0x2F3052], set by its tip-screen set-up 0x72F30 / 0x73210, cleared when
     // its exit 0x73660 is done): its 2D picture is shown 4:3 by the page rather than stretched
     const fit43 = this.m.r8(0x2f3052) ? 1 : 0;
-    const frame = { epoch: this.epoch, frame: this.frameNo, step: this.g.stepNo ?? undefined, res: this.res, psDefs: this.pendingPs, words: A.take(), nw: A.nw, chunks: A.chunks.map(c => c.buffer), hold, fit43 };
+    const frame = { epoch: this.epoch, frame: this.frameNo, step: this.g.periodNo ?? this.g.stepNo ?? undefined, res: this.res, psDefs: this.pendingPs, words: A.take(), nw: A.nw, chunks: A.chunks.map(c => c.buffer), hold, fit43 };
     this.pendingPs = [];
     if (this.worker) { this.inFlight = (this.inFlight ?? 0) + 1; this.worker.postMessage(frame, [frame.words, ...frame.chunks]); this.newFrame(); if (hold) this.drain(); }
     else { this.sink?.(this.packer.pack(frame)); A.reset(); this.res = []; this.stValid = false; this.pool?.words.push(frame.words); }   // packed into a new message: the arena is free again

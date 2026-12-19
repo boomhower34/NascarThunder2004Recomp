@@ -253,6 +253,7 @@ function step0() {
   // NT04_REPLAY60=0 keeps the original 30 fps.
   if (g?.d3d) g.d3d.oneWait = process.env.NT04_REPLAY60 !== "0" && vm.screens.some(x => x.group === 3 && x.screen === 3);
   const w = g?.d3d ? g.d3d.waits - (step.waits0 ?? g.d3d.waits) : 1; step.periods = Math.min(4, Math.max(1, w)); if (g?.d3d) step.waits0 = g.d3d.waits;
+  if (g) g.periodNo = (g.periodNo ?? 0) + step.periods;   // (game time in 60 Hz periods: the frames' time stamp for the page's clock, gl-remote)
   vm.frame(step.periods * vm.frameMs); frames += step.periods;   // (the status line's game fps: 60 = real time)
   if (g) checkAchievements({ screens: vm.screens, db: g.db });
   if (g?.dsound) audioParts.push(g.dsound.drainAudio());
