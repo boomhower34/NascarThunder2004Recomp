@@ -26,7 +26,7 @@ import { Worker } from "node:worker_threads";
 import { installQualifying } from "./qualifying.mjs";
 import { loadCustomMusic, applyCustomMusic, MUSIC_ID_BASE } from "./custom-music.mjs";
 import { BRAND_STEP, brandSplg, brandEntry, decalBoxes, prepareLogo, makeDecal } from "./sponsor-decals.mjs";
-import { installSillySeason, repairGenerated, resetCareerTables, CONTRACTS, SPONSOR_DEALS, applyPoolRemoved } from "./silly-season.mjs";
+import { installSillySeason, repairGenerated, resetCareerTables, CONTRACTS, SPONSOR_DEALS, applyPoolRemoved, poolOutList, needsPoolOut } from "./silly-season.mjs";
 import { archiveSeason, noteRides, resetHistoryTables } from "./career-history.mjs";
 import { D3D } from "../xbox/d3d-hle.mjs";
 import { WasmJit, WasmCache } from "../cpu/wasm-jit.mjs";
@@ -361,7 +361,10 @@ export class GameCode {
       } catch { return r; }
     });
     // (first: the rides as the season ended, for its history, before retirements and moves change the cars)
-    { const off = this.hooks.get(0xb0260); this.hooks.set(0xb0260, c => { try { noteRides(this.db); } catch (e) { this.log(`career history: ${e.message}`); } return off(c); }); }
+    { const off = this.hooks.get(0xb0260); this.hooks.set(0xb0260, c => { try { noteRides(this.db); } catch (e) { this.log(`career history: ${e.message}`); }
+      // (the coming season's pool: the Rookies tab's prospects whose first season it is become available)
+      try { if (needsPoolOut(this.config)) applyPoolRemoved(this.db, poolOutList(this.config, (this.db.tables.get("GINF")?.rows[0]?.YEAR ?? 0) + 1)); } catch (e) { this.log(`rookie pool: ${e.message}`); }
+      return off(c); }); }
     // a career's season history: the race results kept before the next season deletes them (career-history.mjs)
     this.onResultsReset = () => { const n = archiveSeason(this.db); if (n) this.log(`career history: kept ${n} race results`); };
     this.unlockAllHook();
@@ -1327,7 +1330,7 @@ export class GameCode {
         // a saved game: the roster's drivers it was made without go back in (nt04-config reapplyRoster)
         else if (this.db && this.config?.roster) for (const p of reapplyRoster(this.db, this.config, tables)) this.log(`config: ${p}`);
         if (this.db && !/nascar\.db$/i.test(label)) reapplyBrands(this.db, this.config, tables);   // (a save made before a sponsor was added)
-        if (this.db && !/nascar\.db$/i.test(label) && tables.has("DRVR")) applyPoolRemoved(this.db, this.config?.poolRemoved);   // (the Career tab's list as it is now)
+        if (this.db && !/nascar\.db$/i.test(label) && tables.has("DRVR")) applyPoolRemoved(this.db, poolOutList(this.config, this.db.tables.get("GINF")?.rows[0]?.YEAR ?? 0));   // (the Career tab's list as it is now; rookies before their first season)
         if (this.unlockFill && !/nascar\.db$/i.test(label) && (tables.has("ULCD") || tables.has("ULDR"))) { this.unlockFill(); this.nested(0x16840); }   // (a profile save: everything unlocked again)
         // a saved career's generated prospects: their track skills (DSKL is not in saves) made again
         if (this.db && this.config?.sillySeason?.enabled && !/nascar\.db$/i.test(label)) repairGenerated(this.db);

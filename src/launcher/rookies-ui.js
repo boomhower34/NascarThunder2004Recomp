@@ -36,7 +36,7 @@
   }
   async function load(sel) {
     rookies = (await api("/api/roster")).rookies ?? [];
-    $("#kList").innerHTML = rookies.length ? rookies.map(r => `<div class="kcard" data-id="${r.id}">${r.files.portrait ? `<img src="/api/roster/image?kind=portrait&id=${r.id}&t=${Date.now()}">` : `<div class="ph"></div>`}<div><b>${esc(r.first)} ${esc(r.last)}</b><small>born ${r.born.year}${r.city ? ` · ${esc(r.city)}${r.state ? ", " + esc(r.state) : ""}` : ""}</small></div></div>`).join("") : `<p class="hint">No rookies yet.</p>`;
+    $("#kList").innerHTML = rookies.length ? rookies.map(r => `<div class="kcard" data-id="${r.id}">${r.files.portrait ? `<img src="/api/roster/image?kind=portrait&id=${r.id}&t=${Date.now()}">` : `<div class="ph"></div>`}<div><b>${esc(r.first)} ${esc(r.last)}</b><small>${r.fromYear ? `from ${r.fromYear} · ` : ""}born ${r.born.year}${r.city ? ` · ${esc(r.city)}${r.state ? ", " + esc(r.state) : ""}` : ""}</small></div></div>`).join("") : `<p class="hint">No rookies yet.</p>`;
     root.querySelectorAll(".kcard").forEach(c => c.onclick = () => edit(rookies.find(r => r.id === +c.dataset.id)));
     if (sel) edit(rookies.find(r => r.id === sel));
     warn();
@@ -54,6 +54,7 @@
         <label>Born <input id="kBorn" type="date" value="${cur.born.year}-${pad(cur.born.month)}-${pad(cur.born.day)}"></label>
         <label>Hometown <input id="kCity" maxlength="18" value="${esc(cur.city)}"></label>
         <label>State <input id="kStateIn" maxlength="2" value="${esc(cur.state)}"></label>
+        <label>First career season <input id="kFrom" type="number" min="2004" max="2099" placeholder="any (from the start)" value="${cur.fromYear ?? ""}"><small class="hint" style="margin:0">Teams can sign him for this season and later. Careers start in 2004; leave it empty for any season.</small></label>
       </div>
       <h3>Ratings</h3><div class="kgrid sl">${RATINGS.map(([k, l]) => slider("kr_" + k, l, cur.ratings[k])).join("")}</div>
       <h3>Track skills</h3><div class="kgrid sl">${TRACKS.map(([k, l]) => slider("kt_" + k, l, cur.trackSkills[k])).join("")}</div>
@@ -89,7 +90,7 @@
     if (!g("#kLast").trim()) throw new Error("the rookie needs a last name");
     st("saving…", "run");
     const saved = await post("/api/roster/rookie", { id: cur.id, first: g("#kFirst"), last: g("#kLast"), city: g("#kCity"), state: g("#kStateIn"), born: { year: by, month: bm, day: bd },
-      ratings: Object.fromEntries(RATINGS.map(([k]) => [k, +g("#kr_" + k)])), trackSkills: Object.fromEntries(TRACKS.map(([k]) => [k, +g("#kt_" + k)])) });
+      ratings: Object.fromEntries(RATINGS.map(([k]) => [k, +g("#kr_" + k)])), trackSkills: Object.fromEntries(TRACKS.map(([k]) => [k, +g("#kt_" + k)])), fromYear: g("#kFrom").trim() === "" ? null : +g("#kFrom") });
     const put = (kind, blob) => fetch(`/api/roster/image?kind=${kind}&id=${saved.id}`, { method: "PUT", headers: { "content-type": "image/png" }, body: blob }).then(async r => { if (!r.ok) throw new Error((await r.json()).error); });
     const del = kind => fetch(`/api/roster/image?kind=${kind}&id=${saved.id}`, { method: "DELETE" });
     for (const k of ["portrait", "closeup"]) { if (pending[k] instanceof Blob) await put(k, pending[k]); else if (pending[k] === "delete") await del(k); }

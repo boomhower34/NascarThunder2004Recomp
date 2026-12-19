@@ -5457,3 +5457,10 @@ a second recorder fed the same calls and every message compared byte for byte).
 - Fix: frames are stamped with game time in 60 Hz periods (main.mjs g.periodNo += step.periods before vm.frame; gl-remote `step` = periodNo), so a 2-vblank frame spans 2 clock steps.
 - Pictures: each one costs the page 8-11 ms (thousands of draws, at scale 1 too), so 120 makes only about 100 a second. On a 165 Hz screen they land on 1 or 2 refreshes unevenly. The lite threshold was raised to 1.7 pictures per frame, so 120 falls back to an even 60 instead.
 - Also: at 60 fps on a 165 Hz screen with vsync each frame stays 2 or 3 refreshes (165 / 60 = 2.75): built-in judder. A 120 Hz (or 60 Hz) desktop mode shows every frame for the same time.
+
+## 2026-12-19 — Rookie prospects: a first career season for each
+- Rookies tab: "First career season" (roster.rookies[].fromYear, 2004-2099; empty = any season). The card shows "from YEAR".
+- silly-season.mjs poolOutList(cfg, season): the Career tab's poolRemoved plus the prospects whose fromYear is later than that season, all marked RETY = POOL_OUT (kept out of every pool pick, ours and the game's) through applyPoolRemoved.
+  - Marked with season = GINF.YEAR on nascar.db load (nt04-config) and on a save load (gamecode).
+  - Marked with season = YEAR + 1 at the off-season (the 0xB0260 wrapper, before noteRides' hook runs on to the silly season), so a prospect can be signed for the season his year begins.
+- Tested: the pool marks for fromYear null / 2006 / unset over seasons 2004-2007 (2006 prospect out until the 2005 off-season picks for 2006), and the rookie save endpoint keeps fromYear (the roster file was put back afterwards).

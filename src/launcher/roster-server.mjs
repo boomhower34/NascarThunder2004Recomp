@@ -231,6 +231,7 @@ export function createRoster({ here, data, user = here }) {   // (user: the pres
       born: { year: int(input.born?.year, 1900, 2100, 1985), month: int(input.born?.month, 1, 12, 1), day: int(input.born?.day, 1, 31, 1) },
       ratings: Object.fromEntries(["speed", "control", "defense", "aggression", "durability"].map(k => [k, int(input.ratings?.[k], 0, 100, 70)])),
       trackSkills: Object.fromEntries([0, 1, 2, 3].map(k => [k, int(input.trackSkills?.[k], 0, 100, 70)])),
+      fromYear: Number.isFinite(Number(input.fromYear)) && input.fromYear !== null && input.fromYear !== "" ? int(input.fromYear, 2004, 2099, null) : null,   // (first career season he can be signed for; null: any)
     };
   }
   const rookieFiles = r => ({ ...r, files: { portrait: existsSync(P.portrait(r)), closeup: existsSync(P.closeup(r)) } });

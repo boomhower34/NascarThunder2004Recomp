@@ -684,6 +684,15 @@ export const SPONSOR_DEALS = "SSSP";
 // drivers still in the pool (a pool car or none, not retired) are marked; a mark of a driver no longer listed is taken
 // back. On every nascar.db load and career save load (a save keeps DRVR).
 export const POOL_OUT = 1;
+// The drivers kept out of the pool for a season: the Career tab's list (poolRemoved), and the Rookies tab's prospects
+// whose first season (roster.rookies[].fromYear) is later than that season. Marked on every load (season = the
+// current GINF.YEAR) and again at the off-season before the picks (season = the coming one), so a prospect can be
+// signed for the season his year starts and not before.
+export function poolOutList(cfg, season) {
+  const later = (cfg?.roster?.rookies ?? []).filter(k => Number.isInteger(k?.fromYear) && k.fromYear > season).map(k => k.id);
+  return [...(cfg?.poolRemoved ?? []), ...later];
+}
+export const needsPoolOut = cfg => !!(cfg?.poolRemoved?.length || cfg?.roster?.rookies?.some(k => Number.isInteger(k?.fromYear)));
 export function applyPoolRemoved(db, drids) {
   const out = new Set((drids ?? []).map(Number)), dr = db.tables.get("DRVR")?.rows ?? [], cars = db.tables.get("CARS")?.rows ?? [];
   const ride = new Map(); for (const c of cars) if (c.DRID >= 0 && c.CCRC !== 0) ride.set(c.DRID, c.CTYP);

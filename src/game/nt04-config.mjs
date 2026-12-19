@@ -40,7 +40,7 @@ import { MAX_BRANDS, BRAND_SPID, brandSplg, LEVEL_PAY } from "./sponsor-decals.m
 import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { packState } from "../tracks/track-pack.mjs";
-import { repairGenerated, ensureTables, NEWS_TYPE, applyPoolRemoved, snapshotSkills } from "./silly-season.mjs";
+import { repairGenerated, ensureTables, NEWS_TYPE, applyPoolRemoved, snapshotSkills, poolOutList, needsPoolOut } from "./silly-season.mjs";
 import { ensureHistoryTables } from "./career-history.mjs";
 
 const KEYED = { races: ["RACE", "RAID"], drivers: ["DRVR", "DRID"], cars: ["CARS", "CRID"], teams: ["TEAM", "TMID"], tracks: ["TRCK", "TRID"] };
@@ -122,7 +122,7 @@ export function applyConfig(db, cfg) {
   if (cfg.roster) step("roster", () => problems.push(...applyRoster(db, cfg.roster)));
   if (cfg.sponsors?.length) step("sponsors", () => problems.push(...applySponsorStarts(db, cfg.sponsors)));
   if (cfg.brands?.length) step("sponsor list", () => problems.push(...applyBrands(db, cfg.brands)));
-  if (cfg.poolRemoved?.length) step("rookie pool", () => applyPoolRemoved(db, cfg.poolRemoved));   // (the Career tab: game's pool drivers left out)
+  if (needsPoolOut(cfg)) step("rookie pool", () => applyPoolRemoved(db, poolOutList(cfg, db.tables.get("GINF")?.rows[0]?.YEAR ?? 0)));   // (the Career tab's pool drivers left out; rookies before their first season)
   // caution laps: under a caution the game runs RACE.NCL3 / NCL5 / NC10 / NC25 / NC50 / N100 laps (by the race
   // length setting, 0xAE310) behind the pace car, counted on every car (0xABB27). The stock data has 3 for 10 % and
   // longer races but 0 for 3 % and 5 %, so at the short lengths a caution counted no laps at all: the race went
