@@ -129,6 +129,13 @@ typedef struct { uint32_t type; uint8_t pad[52]; } SDL_Event;          /* 56 byt
   X(void, SDL_HideWindow, (void*)) \
   X(void, SDL_RaiseWindow, (void*)) \
   X(int, SDL_SetWindowFullscreen, (void*, uint32_t)) \
+  X(uint32_t, SDL_GetWindowFlags, (void*)) \
+  X(void, SDL_RestoreWindow, (void*)) \
+  X(void, SDL_GetWindowSize, (void*, int*, int*)) \
+  X(void, SDL_SetWindowSize, (void*, int, int)) \
+  X(void, SDL_SetWindowPosition, (void*, int, int)) \
+  X(int, SDL_GetWindowDisplayIndex, (void*)) \
+  X(int, SDL_GetDisplayUsableBounds, (int, int*)) \
   X(int, SDL_ShowCursor, (int)) \
   X(void*, SDL_CreateThread, (int (*)(void*), const char*, void*, void*, void*)) \
   X(void, SDL_WaitThread, (void*, int*)) \
@@ -426,7 +433,14 @@ static napi_value n_audio(napi_env env, napi_callback_info info) {
 /* fullscreen(on): the desktop's resolution, borderless (F11 / Alt+Enter in window-host.mjs) */
 static napi_value n_fullscreen(napi_env env, napi_callback_info info) {
   size_t n = 1; napi_value v[1] = { 0 }; args(env, info, &n, v); if (!open_) return 0; int on = argI(env, v[0], 1);
-  waitIdle(); SDL_SetWindowFullscreen(win, on ? 0x1001 : 0); SDL_ShowCursor(on ? 0 : 1); SDL_GL_GetDrawableSize(win, &W, &H); return 0; }
+  waitIdle(); SDL_SetWindowFullscreen(win, on ? 0x1001 : 0); SDL_ShowCursor(on ? 0 : 1);
+  /* off: a window still covering the screen (maximized, or as big as the screen) comes back to three quarters of it,
+     centred: leaving full screen into a maximized window looked like staying in full screen */
+  if (!on) { if (SDL_GetWindowFlags(win) & 0x80) SDL_RestoreWindow(win);
+    int r[4], ww = 0, wh = 0, d = SDL_GetWindowDisplayIndex(win); SDL_GetWindowSize(win, &ww, &wh);
+    if (d >= 0 && SDL_GetDisplayUsableBounds(d, r) == 0 && r[2] > 0 && (ww * 20 >= r[2] * 19 || wh * 20 >= r[3] * 19)) {
+      int nw = r[2] * 3 / 4, nh = r[3] * 3 / 4; SDL_SetWindowSize(win, nw, nh); SDL_SetWindowPosition(win, r[0] + (r[2] - nw) / 2, r[1] + (r[3] - nh) / 2); } }
+  SDL_GL_GetDrawableSize(win, &W, &H); return 0; }
 static napi_value n_close(napi_env env, napi_callback_info info) {
   napi_value u; napi_get_undefined(env, &u); if (!open_) return u;
   stopThread(); SDL_GL_DeleteContext(ctx); SDL_DestroyWindow(win); SDL_Quit(); open_ = 0; return u; }

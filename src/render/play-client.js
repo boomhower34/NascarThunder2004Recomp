@@ -477,7 +477,7 @@ const uiTextures = new Map(); let uiBatches = [], uiSize = [854, 480], uiSplit =
 
 // ------------------------------------------------------------------ resources
 const programs = new Map(), buffers = new Map(), textures = new Map(), pstates = new Map(), targets = new Map(), samplers = new Map();
-const consts = new Float32Array(192 * 4);
+let consts = new Float32Array(192 * 4);   // (let: an in-between frame draws with its own, midFrame)
 const pal32 = new Uint32Array(256); let texScratch = new Uint32Array(0);   // (little-endian: RGBA bytes)
 const blank = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, blank); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
 // Graphics options (the page's Graphics panel, saved in this browser as nt04.gfx):
@@ -489,12 +489,18 @@ const blank = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, blank); gl.texIm
 //   fxaa, sharpen, bloom, color: the finished 3D picture's touches (post-processing, postDraw below)
 const afExt = gl.getExtension("EXT_texture_filter_anisotropic");
 const GFX_MAX = { samples: gl.getParameter(gl.MAX_SAMPLES) | 0, af: afExt ? gl.getParameter(afExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1 };
-const gfx = { aa: 0, scale: 1, af: 0, fxaa: 0, sharpen: 0, bloom: 0, color: 0 };   // (post: fxaa 0 / 1, sharpen and bloom 0..100, color 0 game / 1 vivid / 2 film)
+//   fps:   30 (the game still runs at 60; every other frame is recorded and sent, main.mjs), 60, or 120 (an
+//          in-between frame made here between each two of the game's, midFrame)
+const gfx = { aa: 0, scale: 1, af: 0, fxaa: 0, sharpen: 0, bloom: 0, color: 0, fps: 60, vsync: 0, cam: 0 };   // (vsync: the game window's, window-host)   // (post: fxaa 0 / 1, sharpen and bloom 0..100, color 0 game / 1 vivid / 2 film)
 try { Object.assign(gfx, JSON.parse(localStorage.getItem("nt04.gfx")) ?? {}); } catch {}
 const gfxSamples = () => { const n = Math.min(gfx.aa | 0, GFX_MAX.samples); return n >= 2 ? n : 0; };
 const gfxScale = () => Math.max(1, Math.min(4, gfx.scale | 0));
 function setGfx(k, v) {
   gfx[k] = v; try { localStorage.setItem("nt04.gfx", JSON.stringify(gfx)); } catch {}
+  interp.unlite();   // (120 fps tries its in-between pictures again with the new settings)
+  if (k === "fps") { sendFps(); interp.reset(); return; }
+  if (k === "vsync") return;
+  if (k === "cam") { sendFps(); return; }
   if (k === "af") { for (const s of samplers.values()) gl.deleteSampler(s); samplers.clear(); }
   stateReset(); show();   // (targets are made again at their next use with the new size / samples)
 }
@@ -503,7 +509,7 @@ function setGfx(k, v) {
     for (const o of el.options) { const v = +o.value; if ((key === "aa" && v > GFX_MAX.samples) || (key === "af" && v > 1 && (!afExt || v > GFX_MAX.af))) o.disabled = true; }
     el.value = String(gfx[key]); if (el.selectedIndex < 0) el.value = el.options[0].value;
     el.onchange = () => setGfx(key, +el.value); };
-  sel("gfxAA", "aa"); sel("gfxScale", "scale"); sel("gfxAF", "af");
+  sel("gfxAA", "aa"); sel("gfxScale", "scale"); sel("gfxAF", "af"); sel("gfxFps", "fps");
   const n = document.getElementById("gfxNote");
   if (n) n.textContent = `This GPU: up to ${GFX_MAX.samples}x MSAA, ${afExt ? `${GFX_MAX.af}x anisotropic filtering` : "no anisotropic filtering"}. Render scale draws the 3D picture at more pixels (supersampling on a smaller view); MSAA smooths polygon edges. Higher settings cost GPU time.`; }
 function freeTarget(t) {
@@ -897,7 +903,8 @@ let lastBack = null, fit43 = false;
 // F3: the 4:3 picture stretched to the view like the console on a 16:9 TV (default) / the UI's full 16:9 width
 const TV_SCALE = 0.925;   // the 4:3 picture's share of the set's frame (see drawUI)
 let stretch43 = true; try { stretch43 = localStorage.getItem("nt04.aspect") !== "wide"; } catch {}
-function present(c) { lastBack = c.rt; sameOk = false; show(); }
+let lastPresentAt = -1e9;
+function present(c) { lastBack = c.rt; sameOk = false; lastPresentAt = performance.now(); show(); }
 // the loading screen's thread writes the bar into the front buffer: the picture last presented
 function frontBlit(texId, sw, sh, x, y, w, h) {
   gl.disable(gl.SCISSOR_TEST); S.sci = null; gl.disable(gl.STENCIL_TEST); S.stn = 0;
@@ -992,14 +999,24 @@ let showUI = true;
 // IGL2 frames: JSON resource list, then the capture's command words (gl-remote.mjs RemoteRenderer layout)
 const PRIM_NAMES = ["points", "lines", "lineStrip", "triangles", "triangleStrip", "triangleFan", "lineLoop"];
 const PRIM_MODES = PRIM_NAMES.map(n => MODES[n]);
-function frameMessage2(buf) {
+function frameMessage2(buf, mid) {
   const dv = new DataView(buf), jl = dv.getUint32(4, true), json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, jl)));
   const wOff = (8 + jl + 3) & ~3, nw = dv.getUint32(wOff, true), W = new Int32Array(buf, wOff + 4, nw), F = new Float32Array(buf, wOff + 4, nw);
   const bOff = wOff + 4 + nw * 4, blob = i => new Uint8Array(buf, bOff + json.blobs[i][0], json.blobs[i][1]);
-  fit43 = !!json.fit43; const skip = skipDraws && !json.hold;   // (held frames, the loading screen's fade, are always drawn)
-  if (skip) stats.skipped = (stats.skipped | 0) + 1;
   for (const r of json.res) { const t = profT(); try { resource(r, blob); } catch (e) { stats.errors++; if (stats.errors < 5) console.error(e); }
     const x = prof.res[r.op] ??= { n: 0, ms: 0 }; x.n++; x.ms += profT() - t; }
+  const f = { json, nw, W, F, bytes: buf.byteLength, start: null, step: json.step };
+  // 120 fps: the in-between frame now (this frame's resources are in), this frame's own draws half a frame later
+  // 120 fps: the frame's commands only bring the state up to date (its constants, not drawn); the pictures are drawn
+  // by interpRender, between it and the one before
+  if (mid && !json.hold && !json.fit43) { f.start = interp.take(); framePass(f, true); return f; }
+  return framePass(f);
+}
+// a frame's commands (its resources are in)
+function framePass(f, quiet = false) {
+  const { json, nw, W, F } = f;
+  fit43 = !!json.fit43; const skip = quiet || (skipDraws && !json.hold);   // (held frames, the loading screen's fade, are always drawn)
+  if (skip && !quiet) stats.skipped = (stats.skipped | 0) + 1;
   for (let p = 0; p < nw;) {
     const op = W[p++];
     try {
@@ -1034,8 +1051,186 @@ function frameMessage2(buf) {
       } else break;
     } catch (e) { stats.errors++; if (stats.errors < 5) console.error(e); if (op !== 1) break; }
   }
-  stats.frames++; stats.total++; stats.bytes += buf.byteLength;
+  stats.frames++; stats.total++; stats.bytes += f.bytes;
   return json.hold ? 1000 / 60 : 0;
+}
+// ---- 120 fps: in-between pictures. Frame N's commands are drawn with the vertex constants (the cameras' and
+// objects' matrices) part of the way from frame N-1's to N's; geometry and textures are N's (a draw's vertex data is
+// not blended). Constants are incremental (a draw carries only the registers that changed).
+// Matching (interpPrep, once per pair of frames): each of N's draws that sets registers is paired with the draw of
+// N-1 with the same key (program, target, geometry, first vertex buffer) whose values for those registers are
+// nearest, among the ones not taken yet; without one, the same primitive, count, program and target (dynamic vertex
+// buffers change ids). A pair whose registers differ by over 20% (a camera cut, a wheel turning half a revolution)
+// takes N's values. (Before: the next same-key draw in order, up to 64 ahead. The game draws the 43 cars in a
+// different order from frame to frame, so a car took another car's matrix or none: in a recorded race 25% of the
+// draws were not blended and 3% blended with the wrong one, and cars shook against the smoothly moving camera.
+// Now 98% are blended, 0.2% jump.)
+// Timeline (interpClock): a clock in game steps (each frame carries its step number, gl-remote) runs at the screen's
+// pace and is steered gently so that about 1.25 steps of frames wait ahead of it; a frame is taken in when the clock
+// reaches it and the picture is frame N-1 blended toward N by where the clock is between their steps. (Before: the
+// blend restarted from N-1 whenever a frame arrived, so every early or late frame moved everything forward or back.)
+// Frames that are held (the loading screen) or 4:3 pictures are drawn as at 60.
+const STEP_MS = 1000 / 60, AHEAD = 1.25;
+// Too heavy: if the graphics card can't draw clearly more pictures than the game makes (under 1.3x for 2 s in a row:
+// a high render scale with antialiasing; the player's PC at 4x / 8x MSAA / vsync at 165 Hz drew ~50 a second, fewer
+// than the game's 60, which shook worse than 60 fps), the in-between pictures stop (lite): each game frame is drawn
+// once, on the steady clock. Shown in F9 and next to Frame rate in F10; any graphics change tries again.
+const interp = { prev: null, cur: null, T: 0, lastNow: 0, last: 0, avgB: null, pool: [], stalled: false, lite: false, drawN: 0, framesN: 0, secT: 0, lowSecs: 0, liteRate: 0,
+  take() { const a = this.pool.pop() ?? new Float32Array(192 * 4); a.set(consts); return a; },
+  drop(f) { if (f?.start) { this.pool.push(f.start); f.start = null; } if (f) { f.ix = null; f.mA = null; } },
+  reset() { this.drop(this.prev); this.drop(this.cur); this.prev = this.cur = null; this.avgB = null; },
+  add(f) { const c = this.cur; if (f.step == null) f.step = c ? c.step + 1 : 0;
+    if (!c || f.step <= c.step || f.step - c.step > 6) { this.reset(); this.cur = f; this.T = f.step; stats.midSnap = (stats.midSnap | 0) + 1; PP.snaps++; return; }
+    this.drop(this.prev); this.prev = c; this.cur = f; this.framesN++; PP.frames++; },
+  unlite() { this.lite = false; this.lowSecs = 0; try { localStorage.removeItem("nt04.fpsNote"); } catch {} } };
+// the step of a waiting frame message (the start of its JSON: {"step":N,"hold":1,"fit43":1,...}); null: no step
+const headCache = new WeakMap();
+function frameHead(d) {
+  let h = headCache.get(d); if (h !== undefined) return h; h = null;
+  try { const dv = new DataView(d); if (d.byteLength > 12 && dv.getUint32(0, true) === 0x324c4749) {
+      const m = /^\{"step":(\d+)(,"hold":1)?(,"fit43":1)?/.exec(new TextDecoder().decode(new Uint8Array(d, 8, Math.min(64, dv.getUint32(4, true)))));
+      if (m) h = { step: +m[1], hold: !!(m[2] || m[3]) }; } } catch {}
+  headCache.set(d, h); return h;
+}
+function interpClock(now) {
+  const dt = Math.min(100, Math.max(0, now - interp.lastNow)); interp.lastNow = now;
+  if (now - interp.secT >= 1000) {   // (pictures drawn against game frames taken in, each second)
+    if (interp.secT && gfx.fps === 120 && !interp.lite && interp.framesN >= 50 && interp.drawN < interp.framesN * 1.3) interp.lowSecs++; else interp.lowSecs = 0;
+    if (interp.lowSecs >= 2) { interp.lite = true; interp.liteRate = interp.drawN; try { localStorage.setItem("nt04.fpsNote", JSON.stringify({ rate: interp.drawN })); } catch {} }
+    interp.secT = now; interp.drawN = interp.framesN = 0; }
+  const c = interp.cur; if (!c) return;
+  let newest = c.step, extra = 0; for (let i = frameQueue.length - 1; i >= 0; i--) { const d = frameQueue[i]; if (d.ui) continue; const h = frameHead(d); if (h) { newest = Math.max(newest, h.step); break; } extra++; }
+  newest += extra;
+  const B = newest - interp.T; interp.avgB = interp.avgB == null ? B : interp.avgB + (B - interp.avgB) * 0.03;
+  if (B > 6) { interp.T = newest - AHEAD; interp.avgB = AHEAD; stats.midSnap = (stats.midSnap | 0) + 1; PP.snaps++; return; }   // (far behind: catch up at once)
+  interp.T += dt / STEP_MS * (1 + Math.max(-0.25, Math.min(0.25, (interp.avgB - AHEAD) * 0.15)));
+  stats.midAhead = (stats.midAhead ?? 0) + B; stats.midAheadN = (stats.midAheadN | 0) + 1; PP.ahead += B; PP.aheadN++;
+}
+// per second for logs/perf.log (window-host perf): pictures drawn, game frames taken in, waits for a frame, steps ahead
+const PP = { draws: 0, frames: 0, waits: 0, ahead: 0, aheadN: 0, snaps: 0, maxDraw: 0 };
+function perfPage() {
+  const r = { mode: gfx.fps, lite: interp.lite ? 1 : 0, draws: PP.draws, frames: PP.frames, waits: PP.waits, ahead: +(PP.ahead / Math.max(1, PP.aheadN)).toFixed(2), snaps: PP.snaps, maxDraw: Math.round(PP.maxDraw),
+    gfx: `scale ${gfx.scale} aa ${gfx.aa} af ${gfx.af} fxaa ${gfx.fxaa} sharpen ${gfx.sharpen} bloom ${gfx.bloom} vsync ${gfx.vsync}` };
+  for (const k in PP) PP[k] = 0; return JSON.stringify(r);
+}
+function interpRender(now) {
+  const c = interp.cur, p = interp.prev; if (!c) return;
+  if (interp.T > c.step && !frameQueue.some(x => !x.ui)) { interp.T = c.step; if (!interp.stalled) { interp.stalled = true; stats.midStall = (stats.midStall | 0) + 1; PP.waits++; } } else interp.stalled = false;
+  let a = p ? Math.max(0, Math.min(1, (Math.min(interp.T, c.step) - p.step) / (c.step - p.step))) : 1;
+  if (interp.lite || gfx.fps !== 120) a = 1;   // (each game frame once: 60 / 30 fps, or 120 too heavy)
+  if (a >= 1 && c.done) return;
+  // (the game window's animation frames come every few ms: drawn at most 120 a second unless vsync paces the
+  // presents; a browser's come at the screen's refresh: every one)
+  if (a < 1 && location.host === "window" && !gfx.vsync && now - interp.last < 1000 / 120 - 1.5) return;
+  const t0 = performance.now();
+  try { midFrame(c, p ?? c, a); } catch (e) { stats.errors++; if (stats.errors < 5) console.error(e); }
+  interp.last = now; interp.drawN++; PP.draws++; if (a >= 1) c.done = true; else stats.mid = (stats.mid | 0) + 1;
+  const dt = performance.now() - t0; stats.drawMs += dt; if (dt > stats.drawMax) stats.drawMax = dt; if (dt > PP.maxDraw) PP.maxDraw = dt; hnote("frames drawn", 0, dt);
+}
+const CM = new Float32Array(192 * 4), CT = new Float32Array(192 * 4);
+const dkey = (mode, count, ib, vs, rt, b0) => { let h = Math.imul(0x811c9dc5 ^ mode, 16777619); h = Math.imul(h ^ count, 16777619); h = Math.imul(h ^ ib, 16777619);
+  h = Math.imul(h ^ vs, 16777619); h = Math.imul(h ^ rt, 16777619); return Math.imul(h ^ b0, 16777619) | 0; };
+const lkey = (mode, count, vs, rt) => { let h = Math.imul(0x9e3779b9 ^ mode, 16777619); h = Math.imul(h ^ count, 16777619); h = Math.imul(h ^ vs, 16777619); return Math.imul(h ^ rt, 16777619) | 0; };
+// walks a frame's draws: fn(ordinal, key, loose key, word where its registers start)
+function eachDraw(f, fn) {
+  const W = f.W, nw = f.nw; let n = 0, vs = 0, rt = 0;
+  for (let p = 0; p < nw;) {
+    const op = W[p++];
+    if (op === 3) p += 3; else if (op === 4) p += 7; else if (op === 2) p += 10;
+    else if (op === 1 || op === 5) {
+      const mode = W[p], count = W[p + 1], ib = W[p + 2];
+      if (op === 1) { vs = W[p + 3]; rt = W[p + 4]; p += 14; } else p += 3;
+      const na = W[p++], b0 = na ? W[p + 1] : 0; p += na * 5;
+      fn(n++, dkey(mode, count, ib, vs, rt, b0), lkey(mode, count, vs, rt), p);
+      const nr = W[p++]; for (let i = 0; i < nr; i++) p += 2 + W[p + 1] * 4;
+      if (op === 1) p += 37;
+    } else break;
+  }
+  return n;
+}
+// N-1's draws by key, and for each register the draws that set it (where its value is after any draw)
+function indexFrame(pf) {
+  const W = pf.W, exact = new Map(), loose = new Map(), regD = [], regP = []; for (let r = 0; r < 192; r++) { regD.push([]); regP.push([]); }
+  const n = eachDraw(pf, (q, k, lk, p) => {
+    let l = exact.get(k); if (l) l.push(q); else exact.set(k, [q]); l = loose.get(lk); if (l) l.push(q); else loose.set(lk, [q]);
+    const nr = W[p++]; for (let i = 0; i < nr; i++) { const st = W[p], c = W[p + 1]; p += 2; for (let r = st; r < Math.min(192, st + c); r++) { regD[r].push(q); regP[r].push(p + (r - st) * 4); } p += c * 4; }
+  });
+  return { exact, loose, regD, regP, n, start: pf.start, F: pf.F };
+}
+// register r's value (4 floats) after N-1's draw q -> out[o..o+3]
+function valAfter(X, r, q, out, o) {
+  const D = X.regD[r]; let lo = 0, hi = D.length - 1, i = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (D[m] <= q) { i = m; lo = m + 1; } else hi = m - 1; }
+  if (i < 0) { out[o] = X.start[r * 4]; out[o + 1] = X.start[r * 4 + 1]; out[o + 2] = X.start[r * 4 + 2]; out[o + 3] = X.start[r * 4 + 3]; }
+  else { const s = X.regP[r][i], F = X.F; out[o] = F[s]; out[o + 1] = F[s + 1]; out[o + 2] = F[s + 2]; out[o + 3] = F[s + 3]; }
+}
+// once per pair: for each of N's draws, N-1's values of the registers it sets (f.mA, in the order of its words) and
+// whether to blend (f.mOk: 1 blend, 2 matched but too far apart, 0 no match)
+function interpPrep(f, pf) {
+  if (f.prepFor === pf && f.mA) return; f.prepFor = pf;
+  const X = pf.ix ?? (pf.ix = indexFrame(pf)), W = f.W, F = f.F, used = new Uint8Array(X.n);
+  let total = 0; const draws = []; eachDraw(f, (i, k, lk, p) => { const nr = W[p]; if (!nr) return; let q = p + 1, fl = 0; for (let j = 0; j < nr; j++) { fl += W[q + 1] * 4; q += 2 + W[q + 1] * 4; } draws.push(i, k, lk, p, total); total += fl; });
+  const mA = new Float32Array(total), mOk = new Uint8Array(draws.length / 5); let exp = 0, mt = 0, mi = 0, jp = 0;
+  const score = (q, p, o) => {   // relative difference of N-1's draw q from N's payload at word p; its values -> CT[o..]
+    const nr = W[p++]; let da = 0, sa = 0, w = o;
+    for (let j = 0; j < nr; j++) { const st = W[p], c = W[p + 1]; p += 2;
+      for (let r = st; r < st + c; r++, p += 4, w += 4) { if (r < 192) valAfter(X, r, q, CT, w); else CT[w] = CT[w + 1] = CT[w + 2] = CT[w + 3] = 0;
+        for (let e = 0; e < 4; e++) { const a = CT[w + e], b = F[p + e]; da += Math.abs(b - a); sa += Math.abs(a) + Math.abs(b); } } }
+    return da / (sa + 1e-9);
+  };
+  for (let d = 0; d < draws.length; d += 5) {
+    const k = draws[d + 1], lk = draws[d + 2], p = draws[d + 3], o = draws[d + 4], fl = (d + 5 < draws.length ? draws[d + 9] : total) - o;
+    let best = -1, br = Infinity;
+    for (const l of [X.exact.get(k), X.loose.get(lk)]) {
+      if (!l) continue; let lo = 0, hi = l.length; while (lo < hi) { const m = (lo + hi) >> 1; if (l[m] < exp) lo = m + 1; else hi = m; }
+      for (let s = Math.max(0, lo - 12), e = Math.min(l.length, lo + 12); s < e; s++) { const q = l[s]; if (used[q]) continue;
+        const r = score(q, p, 0) + Math.abs(q - exp) * 1e-7; if (r < br) { br = r; best = q; mA.set(CT.subarray(0, fl), o); } }
+      if (best >= 0) break;
+    }
+    if (best < 0) { mOk[d / 5] = 0; mi++; continue; }
+    used[best] = 1; exp = best + 1; mt++; if (br <= 0.2) mOk[d / 5] = 1; else { mOk[d / 5] = 2; jp++; }
+  }
+  f.mA = mA; f.mOk = mOk;
+  stats.midMatch = (stats.midMatch | 0) + mt; stats.midMiss = (stats.midMiss | 0) + mi; stats.midJump = (stats.midJump | 0) + jp; stats.midPairs = (stats.midPairs | 0) + 1;
+}
+function midFrame(f, pf, t) {
+  const full = t >= 1; if (!full) interpPrep(f, pf);   // (t 1: the frame itself, nothing to match)
+  const W = f.W, F = f.F, nw = f.nw, PS = pf.start, FS = f.start, mA = f.mA, mOk = f.mOk;
+  for (let i = 0; i < 768; i++) CM[i] = PS[i] + (FS[i] - PS[i]) * t;
+  const keep = consts; consts = CM; constsChanged(0, 192); sameOk = false;
+  let o = 0, di = 0;
+  try {
+    for (let p = 0; p < nw;) {
+      const op = W[p++];
+      if (op === 3) { present({ rt: { id: W[p], w: W[p + 1], h: W[p + 2] } }); p += 3; }
+      else if (op === 4) { frontBlit(W[p], W[p + 1], W[p + 2], W[p + 3], W[p + 4], W[p + 5], W[p + 6]); p += 7; }
+      else if (op === 2) { clear({ rt: { id: W[p], w: W[p + 1], h: W[p + 2] }, flags: W[p + 3] >>> 0, color: W[p + 4] >>> 0, z: F[p + 5], vp: [F[p + 6], F[p + 7], F[p + 8], F[p + 9]] }); p += 10; }
+      else if (op === 1 || op === 5) {
+        const d = D; d.mode = PRIM_MODES[W[p]] ?? -1; d.count = W[p + 1]; d.ib = W[p + 2];
+        let depth = false;
+        if (op === 1) { d.vs = W[p + 3]; d.rtId = W[p + 4]; d.rtW = W[p + 5]; d.rtH = W[p + 6];
+          d.screen = !!W[p + 7]; d.zs = W[p + 8]; d.vp0 = F[p + 9]; d.vp1 = F[p + 10]; d.vp2 = F[p + 11]; d.vp3 = F[p + 12]; depth = !!W[p + 13]; p += 14; } else p += 3;
+        const na = W[p++]; d.na = na; d.attrs.set(W.subarray(p, p + na * 5)); p += na * 5;
+        const nr = W[p++];
+        if (nr) { const ok = !full && mOk[di++] === 1;
+          for (let i = 0; i < nr; i++) { const st = W[p], n = W[p + 1]; p += 2;
+            for (let r = st, e = 0; r < st + n; r++, e += 4) { if (r >= 192) continue; const c = r * 4, s = p + e;
+              if (ok) { const a = o + e; CM[c] = mA[a] + (F[s] - mA[a]) * t; CM[c + 1] = mA[a + 1] + (F[s + 1] - mA[a + 1]) * t; CM[c + 2] = mA[a + 2] + (F[s + 2] - mA[a + 2]) * t; CM[c + 3] = mA[a + 3] + (F[s + 3] - mA[a + 3]) * t; }
+              else { CM[c] = F[s]; CM[c + 1] = F[s + 1]; CM[c + 2] = F[s + 2]; CM[c + 3] = F[s + 3]; } }
+            constsChanged(st, Math.min(192, st + n)); p += n * 4; o += n * 4; } }
+        d.nc = 0;
+        if (op === 1) {
+          const bl = p; p += 12;
+          d.blend = !!W[bl]; d.b0 = W[bl + 1] >>> 0; d.b1 = W[bl + 2] >>> 0; d.b2 = W[bl + 3] >>> 0; d.b3 = W[bl + 4] >>> 0;
+          d.ztest = !!(depth && W[bl + 5] && W[bl + 6]); d.zfunc = W[bl + 7] >>> 0; d.zwrite = !!W[bl + 8]; d.cmask = W[bl + 9] >>> 0; d.cull = W[bl + 10] >>> 0; d.zbias = W[bl + 11] >>> 0;
+          d.ps = psKeys.get(W[p++]);
+          for (let k = 0; k < 4; k++, p += 6) { const kind = W[p]; d.tKind[k] = kind; if (!kind) continue;
+            d.tId[k] = W[p + 1]; d.tW[k] = W[p + 2]; d.tH[k] = W[p + 3]; d.tLin[k] = W[p + 4] ? 1 : 0; d.tS[k] = W[p + 5] & 0xffffff; }
+          d.vkey = layoutKey(d); draw(d);
+        } else { d.vkey = layoutKey(d); drawSame(d); }
+      } else break;
+    }
+  } finally { consts = keep; constsChanged(0, 192); sameOk = false; }
 }
 // old JSON frames (recordings): one draw object -> D
 function legacyDraw(c, blobF) {
@@ -1050,8 +1245,8 @@ function legacyDraw(c, blobF) {
     d.tId[k] = x.rt !== undefined ? x.rt : x.id; d.tW[k] = x.w; d.tH[k] = x.h; d.tLin[k] = x.linear ? 1 : 0; d.tS[k] = x.s[0] | (x.s[1] << 8) | (x.s[2] << 16); }
   d.vkey = layoutKey(d); return d;
 }
-function frameMessage(buf) {
-  if (new DataView(buf).getUint32(0, true) === 0x324c4749) return frameMessage2(buf);   // (returns how long to show it, for held frames)
+function frameMessage(buf, mid) {
+  if (new DataView(buf).getUint32(0, true) === 0x324c4749) return frameMessage2(buf, mid);   // (returns how long to show it, for held frames)
   const dv = new DataView(buf), jl = dv.getUint32(0, true), json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, jl)));
   const base = (4 + jl + 3) & ~3, blob = i => new Uint8Array(buf, base + json.blobs[i][0], json.blobs[i][1]);
   const blobF = i => new Float32Array(buf.slice(base + json.blobs[i][0], base + json.blobs[i][0] + json.blobs[i][1]));
@@ -1082,7 +1277,10 @@ function uiMessage0(buf) {
   // a video the new UI no longer draws (the game stopped it: backing out of a Lightning Challenge interview) stops at
   // once, sound too, rather than after the one-second grace for a stalled page
   if (uiVideos.size) { const used = new Set(uiBatches.map(b => b[0])); for (const [id, v] of uiVideos) if (!used.has(id) && (v.clip || v.loading)) { uiVideoStop(v); v.used = 0; } }
-  show();
+  // shown now only when no 3D frames are coming (a menu, a pause): in a race the HUD (30 a second) went up as extra
+  // pictures between the game's frames (window 62-69 presents a second for 60 frames), each a full post-processed
+  // picture; the next frame shows it 17 ms later anyway
+  if (performance.now() - lastPresentAt > 50) show();
 }
 let ws = null, info = "", slowNote = "", slowAt = -1e9;
 // ?capture=1: F9 saves the last ~2 s of the 3D stream as a file (nt04-capture-*.bin) that replays offline, for
@@ -1155,10 +1353,12 @@ addEventListener("keydown", e => { if (capture && e.code === "F9" && !e.repeat) 
 // Frames carry incremental state, so every frame is processed, in order. ?pace=0 draws each frame on arrival.
 const PACE = new URLSearchParams(location.search).get("pace") !== "0", frameQueue = []; let lastTick = -1e9;
 let holdUntil = 0;                               // a held frame (made during one of the game's long calls) stays up one refresh
-function playFrame(data) {
+function playFrame(data, mid) {
   let hold = 0;
-  frameNo++; const t0 = performance.now(); try { hold = frameMessage(data) || 0; } catch (err) { stats.errors++; console.error(err); }
+  frameNo++; const t0 = performance.now(); try { hold = frameMessage(data, mid) || 0; } catch (err) { stats.errors++; console.error(err); }
   if (capture) capture.add(data);
+  if (hold && typeof hold === "object") { interp.add(hold); hold = 0; }   // (120 fps: taken in, drawn by interpRender)
+  else if (mid) interp.reset();                    // (a frame drawn as at 60: blending starts again after it)
   if (hold) holdUntil = t0 + hold - 4;
   const dt = performance.now() - t0; stats.drawMs += dt; if (dt > stats.drawMax) stats.drawMax = dt; ws?.send(JSON.stringify({ t: "ack" })); hnote("frames drawn", 0, dt);
   if (dt > 150) {                               // a slow page frame: what it spent the time on
@@ -1195,6 +1395,13 @@ function hitchCheck(now) {
 let skipDraws = false;
 function paceTick() {
   requestAnimationFrame(paceTick); lastTick = performance.now(); hitchCheck(lastTick);
+  if (gfx.fps === 120 || location.host === "window") {   // (the game window at any frame rate: drawn on the steady clock, each frame once at 60 / 30) the clock moves on; the frames it has reached are taken in (in order with the UI messages); the picture for now
+    interpClock(lastTick);
+    if (lastTick >= holdUntil) while (frameQueue.length) { const d = frameQueue[0]; if (d.ui) { frameQueue.shift(); uiMessage(d.ui); continue; }
+      const h = frameHead(d); if (interp.cur && !h?.hold && interp.T < interp.cur.step) break;   // (not due yet)
+      frameQueue.shift(); playFrame(d, true); if (holdUntil > performance.now()) break; }
+    interpRender(performance.now()); return;
+  }
   if (!frameQueue.length) { stats.empty++; return; }
   if (lastTick < holdUntil) return;
   let n = frameQueue.length > 2 ? frameQueue.length - 1 : 1; stats.queued += frameQueue.length;
@@ -1215,7 +1422,7 @@ let replaced = false;
 status.addEventListener("click", () => { if (replaced) { replaced = false; status.textContent = "connecting"; connect(); } });
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`); ws.binaryType = "arraybuffer";
-  ws.onopen = () => { status.textContent = "connected"; ws.send(JSON.stringify({ t: "hello" })); sendPad(true); };
+  ws.onopen = () => { status.textContent = "connected"; ws.send(JSON.stringify({ t: "hello" })); sendFps(); sendPad(true); };
   ws.onmessage = e => {
     if (typeof e.data !== "string") { const k = new DataView(e.data).getUint32(0, true); hnote(k === 0x55495549 ? "ui msg" : k === 0x44554149 ? "sound msg" : "3D msg", e.data.byteLength); }
     if (typeof e.data === "string") { const m = JSON.parse(e.data); if (m.t === "info") info = m.text; else if (m.t === "race") raceBoard.update(m); else if (m.t === "achievement") achievementToast(m.title); else if (m.t === "rumble") setRumble(m.port | 0, m.left | 0, m.right | 0); else if (m.t === "replaced") replaced = true; else if (m.t === "movie") startMovie(m); else if (m.t === "version" && typeof CLIENT_VERSION !== "undefined" && m.v !== CLIENT_VERSION) { replaced = true; location.reload(); } return; }
@@ -1225,7 +1432,7 @@ function connect() {
     else if (PACE && (performance.now() - lastTick < 100 || location.host === "window")) frameQueue.push(e.data);   // (the game window's animation frames never stop: always queued, so a backlog is skipped through, paceTick)
     else { while (frameQueue.length) playItem(frameQueue.shift()); playFrame(e.data); }   // (no animation frames: hidden tab, or a browser without them)
   };
-  ws.onclose = () => { if (movie) endMovie(null); status.textContent = replaced ? "another page took over the game — click here to play in this one" : "disconnected — retrying"; frameQueue.length = 0; dropVaos(); programs.clear(); specProgs.clear(); specFS.clear(); buffers.clear(); textures.clear(); pstates.clear(); psKeys.clear(); psHash.clear(); for (const q of progList) q.last.ps = -1;   /* (programs built ahead outlive the connection: pixel state ids start over) */ uiTextures.clear(); uiVideosStop(); uiBatches = []; if (!replaced) setTimeout(connect, 1000); };
+  ws.onclose = () => { if (movie) endMovie(null); status.textContent = replaced ? "another page took over the game — click here to play in this one" : "disconnected — retrying"; frameQueue.length = 0; dropVaos(); programs.clear(); specProgs.clear(); specFS.clear(); buffers.clear(); textures.clear(); pstates.clear(); psKeys.clear(); psHash.clear(); for (const q of progList) q.last.ps = -1;   /* (programs built ahead outlive the connection: pixel state ids start over) */ uiTextures.clear(); uiVideosStop(); uiBatches = []; interp.reset(); if (!replaced) setTimeout(connect, 1000); };
 }
 connect();
 setInterval(() => {
@@ -1233,9 +1440,9 @@ setInterval(() => {
   // (page draw time per frame: average / slowest of the second, JavaScript side of the WebGL calls)
   // (with pacing: animation frames that had nothing to draw, and the average queue length when one did)
   const pace = PACE ? `  |  empty ${stats.empty} q ${(stats.queued / Math.max(1, stats.frames)).toFixed(1)}` : "";
-  if (ws?.readyState === 1) status.textContent = `${(stats.frames / dt).toFixed(0)} fps${pace}  |  page ${(stats.drawMs / Math.max(1, stats.frames)).toFixed(1)}/${stats.drawMax.toFixed(0)} ms  |  ${(stats.bytes / dt / 1e6).toFixed(1)} MB/s  |  ${stats.draws / Math.max(1, stats.frames) | 0} draws/frame${stats.errors ? `  |  ${stats.errors} errors` : ""}  |  ${info}${now - slowAt < 15000 ? `  |  ${slowNote}` : ""}`;
+  if (ws?.readyState === 1) status.textContent = `${(stats.frames / dt).toFixed(0)} fps${pace}${interp.lite && gfx.fps === 120 ? ` (120 off: the graphics card drew only ${interp.liteRate} pictures a second; lower Render scale or antialiasing)` : ""}${stats.mid ? ` + ${(stats.mid / dt).toFixed(0)} in-between (${Math.round(100 * (stats.midMatch | 0) / Math.max(1, (stats.midMatch | 0) + (stats.midMiss | 0)))}% matched, ${((stats.midJump | 0) / Math.max(1, stats.midPairs | 0)).toFixed(1)} jumps/frame, ${((stats.midAhead ?? 0) / Math.max(1, stats.midAheadN | 0)).toFixed(2)} ahead${stats.midStall ? `, ${stats.midStall} waits` : ""}${stats.midSnap ? `, ${stats.midSnap} restarts` : ""})` : ""}  |  page ${(stats.drawMs / Math.max(1, stats.frames)).toFixed(1)}/${stats.drawMax.toFixed(0)} ms  |  ${(stats.bytes / dt / 1e6).toFixed(1)} MB/s  |  ${stats.draws / Math.max(1, stats.frames) | 0} draws/frame${stats.errors ? `  |  ${stats.errors} errors` : ""}  |  ${info}${now - slowAt < 15000 ? `  |  ${slowNote}` : ""}`;
   saveCache();
-  stats.frames = 0; stats.bytes = 0; stats.draws = 0; stats.t = now; stats.drawMs = 0; stats.drawMax = 0; stats.empty = 0; stats.queued = 0;
+  stats.frames = 0; stats.bytes = 0; stats.draws = 0; stats.t = now; stats.mid = stats.midMatch = stats.midMiss = stats.midJump = stats.midPairs = stats.midAhead = stats.midAheadN = stats.midStall = stats.midSnap = 0; stats.drawMs = 0; stats.drawMax = 0; stats.empty = 0; stats.queued = 0;
 }, 1000);
 
 // ------------------------------------------------------------------ sound: mixed PCM from the emulator -> Web Audio
@@ -1562,7 +1769,7 @@ addEventListener("storage", e => {
   if (e.key === "nt04.wheels") wheelProfiles = v() ?? {};
   else if (e.key === "nt04.keys") keyMap = v() ?? DEFAULT_KEYS;
   else if (e.key === "nt04.boardButton") boardButton = e.newValue != null && Number.isInteger(+e.newValue) ? +e.newValue : 11;
-  else if (e.key === "nt04.gfx") { const g = v() ?? {}; for (const k of ["aa", "scale", "af", "fxaa", "sharpen", "bloom", "color"]) if (g[k] !== undefined && g[k] !== gfx[k]) setGfx(k, g[k]); }
+  else if (e.key === "nt04.gfx") { const g = v() ?? {}; for (const k of ["aa", "scale", "af", "fxaa", "sharpen", "bloom", "color", "fps", "cam"]) if (g[k] !== undefined && g[k] !== gfx[k]) setGfx(k, g[k]); }
   else if (e.key === "nt04.audio") { const a = v(); if (a) { volume = a.volume ?? volume; muted = !!a.muted; if (again) again.gain.value = muted ? 0 : volume * volume; } }
 });
 
@@ -1579,6 +1786,7 @@ function padState() {
   return s;
 }
 const lastPads = ["", "", "", ""]; let padsShown = "";
+function sendFps() { try { if (ws?.readyState === 1) { ws.send(JSON.stringify({ t: "fps", fps: gfx.fps | 0 })); ws.send(JSON.stringify({ t: "cam", v: gfx.cam | 0 })); } } catch {} }
 function sendPad(force) {
   const list = gamepads();
   for (let port = 0; port < 4; port++) {

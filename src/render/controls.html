@@ -45,7 +45,10 @@ label { display: inline-flex; gap: 6px; align-items: center; }
 <label>Edge smoothing (FXAA) <select id="gfxaa"><option value="0">off</option><option value="1">on</option></select></label>
 <label>Sharpening <select id="gsharpen"><option value="0">off</option><option value="25">25%</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option></select></label>
 <label>Bloom <select id="gbloom"><option value="0">off</option><option value="15">low</option><option value="30">medium</option><option value="50">high</option></select></label>
-<label>Colour <select id="gcolor"><option value="0">the game's own</option><option value="1">vivid</option><option value="2">film</option></select></label></div></section>
+<label>Colour <select id="gcolor"><option value="0">the game's own</option><option value="1">vivid</option><option value="2">film</option></select></label>
+<label>Camera bounce (chase view) <select id="gcam"><option value="0">the game's</option><option value="1">reduced</option><option value="2">steady</option></select></label>
+<label>Sync to the monitor (vsync) <select id="gvsync"><option value="0">off</option><option value="1">on</option></select></label>
+<label>Frame rate <select id="gfps"><option value="30">30</option><option value="60">60 (the game's own)</option><option value="120">120 (in-between frames)</option></select></label></div></section>
 
 <section><h2>Wheel and pedals</h2>
 <div class="row"><select id="dev"></select><label><input type="checkbox" id="on"> use this device as a wheel</label><button id="forget">Forget its set-up</button></div>
@@ -100,9 +103,9 @@ $("copyBtn").onclick = async () => {
 };
 
 // ---- graphics and volume
-const gfx = () => ({ aa: 0, scale: 1, af: 0, fxaa: 0, sharpen: 0, bloom: 0, color: 0, ...(J(state.store["nt04.gfx"]) ?? {}) });
-function showGfx() { const g = gfx(); $("gaa").value = g.aa; $("gscale").value = g.scale; $("gaf").value = g.af; $("gfxaa").value = g.fxaa; $("gsharpen").value = g.sharpen; $("gbloom").value = g.bloom; $("gcolor").value = g.color; const a = J(state.store["nt04.audio"]) ?? {}; $("gvol").value = Math.round((a.volume ?? 0.7) * 100); }
-for (const [id, k] of [["gaa", "aa"], ["gscale", "scale"], ["gaf", "af"], ["gfxaa", "fxaa"], ["gsharpen", "sharpen"], ["gbloom", "bloom"], ["gcolor", "color"]]) $(id).onchange = e => set("nt04.gfx", JSON.stringify({ ...gfx(), [k]: +e.target.value }));
+const gfx = () => ({ aa: 0, scale: 1, af: 0, fxaa: 0, sharpen: 0, bloom: 0, color: 0, fps: 60, vsync: 0, cam: 0, ...(J(state.store["nt04.gfx"]) ?? {}) });
+function showGfx() { const g = gfx(); $("gaa").value = g.aa; $("gscale").value = g.scale; $("gaf").value = g.af; $("gfxaa").value = g.fxaa; $("gsharpen").value = g.sharpen; $("gbloom").value = g.bloom; $("gcolor").value = g.color; $("gfps").value = g.fps; $("gvsync").value = g.vsync ? 1 : 0; $("gcam").value = g.cam | 0; const a = J(state.store["nt04.audio"]) ?? {}; $("gvol").value = Math.round((a.volume ?? 0.7) * 100); }
+for (const [id, k] of [["gaa", "aa"], ["gscale", "scale"], ["gaf", "af"], ["gfxaa", "fxaa"], ["gsharpen", "sharpen"], ["gbloom", "bloom"], ["gcolor", "color"], ["gfps", "fps"], ["gvsync", "vsync"], ["gcam", "cam"]]) $(id).onchange = e => set("nt04.gfx", JSON.stringify({ ...gfx(), [k]: +e.target.value }));
 $("gvol").onchange = e => set("nt04.audio", JSON.stringify({ ...(J(state.store["nt04.audio"]) ?? {}), volume: +e.target.value / 100 }));
 
 // ---- wheel set-up (the same profile the game page keeps: play-client.js wheelProfiles)

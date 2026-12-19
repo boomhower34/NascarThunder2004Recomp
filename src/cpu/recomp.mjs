@@ -1033,8 +1033,8 @@ export function build({ entries, out = ROOT, log = console.log, native = false }
   const t0 = performance.now();
   const cflags = ["--target=wasm32", process.env.RC_OPT ?? "-O2", "-msimd128", ...(vectorAsm() ? ["-DRC_VASM"] : []), ...(process.env.RC_NOTE ? ["-DRC_NOTE"] : []), ...(process.env.RC_COUNT ? ["-DRC_COUNT"] : []), ...(process.env.RC_CAP ? [`-DRC_CAP=${process.env.RC_CAP}u`] : []), "-nostdlib", "-nostdinc", "-fno-builtin", "-Wno-unused-label", "-Wno-unused-variable", "-Wno-unsupported-floating-point-opt", "-c"];
   compileAll(units.map((_, k) => ["clang", [...cflags, "-o", join(dir, `u${k}.o`), join(dir, `u${k}.c`)]]), Math.max(1, Math.min(os.availableParallelism(), 8)));
-  execFileSync(findClang().clang, ["--target=wasm32", "-nostdlib", "-Wl,--no-entry", "-Wl,--import-memory", `-Wl,--global-base=${RC_BASE}`, "-Wl,-z,stack-size=262144", "-Wl,--export=__heap_base", "-Wl,--export-table", `-Wl,--initial-memory=${pages * 65536}`, `-Wl,--max-memory=${pages * 65536}`,
-    "-o", wPath, ...units.map((_, k) => join(dir, `u${k}.o`))], { stdio: "inherit" });
+  runLld(findClang().lld, "wasm", ["--no-entry", "--import-memory", `--global-base=${RC_BASE}`, "-z", "stack-size=262144", "--export=__heap_base", "--export-table", `--initial-memory=${pages * 65536}`, `--max-memory=${pages * 65536}`,
+    "-o", wPath, ...units.map((_, k) => join(dir, `u${k}.o`))]);
   fs.rmSync(dir, { recursive: true, force: true });
   const un = new Map(); for (const f of fns) for (const [k, v] of f.unsupported) un.set(k, (un.get(k) ?? 0) + v);
   manifest.unsupported = [...un].sort((a, b) => b[1] - a[1]);
@@ -1069,10 +1069,10 @@ function buildNative({ header, units, dir, out, log, manifest, fns, ctx }) {
   if (win) {
     // a DLL with no C library: kernel32 (GetModuleHandleA / GetProcAddress) through an import library made here
     fs.writeFileSync(join(dir, "k32.def"), "LIBRARY kernel32.dll\nEXPORTS\nGetModuleHandleA\nGetProcAddress\n");
-    execFileSync(nt.dlltool, ["-m", "i386:x86-64", "-d", join(dir, "k32.def"), "-l", join(dir, "kernel32.lib")], { stdio: "inherit" });
-    execFileSync(nt.lldLink, ["/dll", "/noentry", "/nodefaultlib", "/machine:x64", `/out:${nPath}`, ...objs, join(dir, "kernel32.lib")], { stdio: "inherit" });
-  } else if (mac) execFileSync(nt.clang, [`--target=${target}`, "-shared", "-nostdlib", "-undefined", "dynamic_lookup", "-o", nPath, ...objs], { stdio: "inherit" });
-  else execFileSync(nt.clang, [`--target=${target}`, "-shared", "-nostdlib", `--ld-path=${nt.ldLld}`, "-o", nPath, ...objs], { stdio: "inherit" });
+    runLld(nt.lld, "link", ["/lib", `/def:${join(dir, "k32.def")}`, "/machine:x64", `/out:${join(dir, "kernel32.lib")}`]);
+    runLld(nt.lld, "link", ["/dll", "/noentry", "/nodefaultlib", "/machine:x64", `/out:${nPath}`, ...objs, join(dir, "kernel32.lib")]);
+  } else if (mac) runLld(nt.lld, "darwin", ["-dylib", "-arch", "x86_64", "-platform_version", "macos", "10.15", "10.15", "-undefined", "dynamic_lookup", "-o", nPath, ...objs]);
+  else runLld(nt.lld, "gnu", ["-shared", "-o", nPath, ...objs]);
   fs.rmSync(dir, { recursive: true, force: true });
   const un = new Map(); for (const f of fns) for (const [k, v] of f.unsupported) un.set(k, (un.get(k) ?? 0) + v);
   manifest.unsupported = [...un].sort((a, b) => b[1] - a[1]); manifest.ext = [...ctx.ext.keys()]; manifest.nsta = NSTA;
@@ -1111,56 +1111,63 @@ export function vectorAsm() {
   return vasm;
 }
 
-// The C compiler: clang with the WebAssembly target and its linker (wasm-ld) for recomp.wasm. Looked for in order:
-// NT04_CLANG (a clang executable), tools/llvm/bin beside this file (an LLVM unpacked there), the PATH, then the usual
-// install folders (Windows LLVM installer, Homebrew llvm). { ok, clang, wasmLd, version } or { ok: false, why }.
-let clangFound = null;
-// The native build's tools: a clang that targets x86-64 for this system and its linker (Windows: lld-link and
-// llvm-dlltool; Linux: ld.lld; macOS: the system linker). The WebAssembly-only clang shipped in tools/llvm cannot make
-// it: LLVM from llvm.org (Windows: the LLVM-...-win64.exe installer) or the system's packages.
-let nativeFound = null;
-export function findNativeTools({ fresh = false, target } = {}) {
-  if (nativeFound && !fresh) return nativeFound;
-  const win = process.platform === "win32", exe = n => win ? n + ".exe" : n, tgt = target ?? (win ? "x86_64-pc-windows-msvc" : process.platform === "darwin" ? "x86_64-apple-darwin" : "x86_64-linux-gnu");
-  const pathDirs = (process.env.PATH ?? "").split(win ? ";" : ":").filter(Boolean);
-  const dirs = [process.env.NT04_NATIVE_LLVM, ...pathDirs, ...(win ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "LLVM", "bin"), join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "LLVM", "bin")]
-    : ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin", ...[20, 19, 18, 17, 16, 15].map(v => `/usr/lib/llvm-${v}/bin`)])].filter(Boolean);
-  const wantTool = tgt.includes("windows") ? ["lld-link", "llvm-dlltool"] : tgt.includes("apple") ? [] : ["ld.lld"];
-  let why = "no clang for x86-64 found: install LLVM from llvm.org (Windows: the LLVM-...-win64.exe installer)";
-  for (const d of dirs) {
-    const clang = join(d, exe("clang")); if (!fs.existsSync(clang)) continue;
-    let targets = "", version = ""; try { version = execFileSync(clang, ["--version"], { encoding: "utf8", windowsHide: true }).split("\n")[0].trim(); targets = execFileSync(clang, ["-print-targets"], { encoding: "utf8", windowsHide: true }); } catch { continue; }
-    if (!/\bx86-64\b/.test(targets)) { why = `${clang} has no x86-64 target (the WebAssembly-only compiler): install LLVM from llvm.org`; continue; }
-    const tools = {}; let missing = null;
-    for (const t of wantTool) { const f = [d, ...dirs].map(x => join(x, exe(t))).find(f => fs.existsSync(f)); if (!f) { missing = t; break; } tools[t] = f; }
-    if (missing) { why = `${missing} not found beside ${clang}: install the full LLVM from llvm.org`; continue; }
-    return nativeFound = { ok: true, clang, version, target: tgt, lldLink: tools["lld-link"], dlltool: tools["llvm-dlltool"], ldLld: tools["ld.lld"] };
-  }
-  return nativeFound = { ok: false, why };
-}
-
-export function findClang({ fresh = false } = {}) {
-  if (clangFound && !fresh) return clangFound;
+// The compiler: clang and lld from LLVM. Release packages carry both in tools/llvm (make-release.mjs: the official
+// LLVM build, clang, lld and the few headers the native build includes), so the player installs nothing; a development
+// copy may use any LLVM instead. Looked for in order: NT04_CLANG (a clang executable) or NT04_LLVM (its bin folder),
+// tools/llvm/bin, the PATH, then the usual install folders (Windows LLVM installer, Homebrew, Debian/Ubuntu llvm-NN).
+// lld is one program for every system's linker (ld.lld, lld-link, ld64.lld, wasm-ld are names of it): it is run with
+// "-flavor gnu|link|darwin|wasm", so whichever of those names sits beside clang will do.
+// want: "x86" or "wasm", the target the clang must have (default: the one "Build game code" makes here; a clang
+// without it, such as wasi-sdk's WebAssembly-only one, is passed over).
+// { ok, clang, lld, version, wasm, x86 } (wasm / x86: the targets this clang can compile for) or { ok: false, why }.
+const toolsFound = new Map();
+const LLD_NAMES = ["lld", "ld.lld", "lld-link", "wasm-ld", "ld64.lld"];
+export const bundledLlvm = () => join(HERE, "../../tools", "llvm", "bin");
+export function findTools({ fresh = false, want = buildKind() === "native" ? "x86" : "wasm" } = {}) {
+  if (fresh) toolsFound.clear(); if (toolsFound.has(want)) return toolsFound.get(want);
+  const found = r => (toolsFound.set(want, r), r);
   const win = process.platform === "win32", exe = n => win ? n + ".exe" : n;
   const pathDirs = (process.env.PATH ?? "").split(win ? ";" : ":").filter(Boolean);
-  const cands = [process.env.NT04_CLANG, join(HERE, "../../tools", "llvm", "bin", exe("clang")), ...pathDirs.map(d => join(d, exe("clang"))),
-    ...(win ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "LLVM", "bin", "clang.exe"), join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "LLVM", "bin", "clang.exe")]
-      : ["/opt/homebrew/opt/llvm/bin/clang", "/usr/local/opt/llvm/bin/clang"])].filter(Boolean);
-  let tried = 0, bundledErr = null; const bundled = join(HERE, "../../tools", "llvm", "bin", exe("clang"));
-  for (const clang of cands) {
-    if (!fs.existsSync(clang)) continue; tried++;
+  const bundled = bundledLlvm();
+  const dirs = [process.env.NT04_CLANG ? dirname(process.env.NT04_CLANG) : null, process.env.NT04_LLVM, process.env.NT04_NATIVE_LLVM, bundled, ...pathDirs,
+    ...(win ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "LLVM", "bin"), join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "LLVM", "bin")]
+      : ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin", ...[21, 20, 19, 18, 17, 16, 15].map(v => `/usr/lib/llvm-${v}/bin`)])].filter(Boolean);
+  let why = "no clang found: the compiler that comes with the game (tools/llvm) is missing. Download the game again, or install LLVM from llvm.org", bundledErr = null;
+  const seen = new Set();
+  for (const d of dirs) {
+    if (seen.has(d)) continue; seen.add(d);
+    const clang = d === dirname(process.env.NT04_CLANG ?? "\0") ? process.env.NT04_CLANG : join(d, exe("clang")); if (!fs.existsSync(clang)) continue;
     let version = "", targets = "";
     try { version = execFileSync(clang, ["--version"], { encoding: "utf8", windowsHide: true }).split("\n")[0].trim(); targets = execFileSync(clang, ["-print-targets"], { encoding: "utf8", windowsHide: true }); }
-    catch (e) { if (clang === bundled) bundledErr = e; continue; }
-    if (!/\bwasm32\b/.test(targets)) continue;                                // (Apple's clang: no WebAssembly linker anyway)
-    const ld = [join(dirname(clang), exe("wasm-ld")), ...pathDirs.map(d => join(d, exe("wasm-ld")))].find(f => fs.existsSync(f));
-    if (!ld) continue;
-    return clangFound = { ok: true, clang, wasmLd: ld, version };
+    catch (e) { if (d === bundled) bundledErr = e; continue; }
+    const wasm = /\bwasm32\b/.test(targets), x86 = /\bx86-64\b/.test(targets);
+    if (!(want === "x86" ? x86 : wasm)) { why = `${clang} has no ${want === "x86" ? "x86-64" : "WebAssembly"} target`; continue; }
+    const lld = [d, ...dirs].flatMap(x => LLD_NAMES.map(n => join(x, exe(n)))).find(f => fs.existsSync(f));
+    if (!lld) { why = `the linker (lld) is not beside ${clang}`; continue; }
+    return found({ ok: true, clang, lld, version, wasm, x86 });
   }
-  if (bundledErr) return clangFound = { ok: false, why: `the compiler included in tools/llvm could not be started (${bundledErr.status != null ? `exit code ${bundledErr.status}` : String(bundledErr.code ?? bundledErr.signal ?? bundledErr.message).slice(0, 120)})` +
-    (process.platform === "darwin" ? ". macOS may have blocked it because it came in a download: open System Settings -> Privacy & Security and allow it, or install LLVM with Homebrew (brew install llvm)" : process.platform === "win32" ? ". Your antivirus may have blocked or removed it; or install LLVM from llvm.org" : ". Install your distribution's clang and lld packages instead") };
-  return clangFound = { ok: false, why: tried ? "clang was found but without the WebAssembly target or its linker (wasm-ld): install LLVM from llvm.org" : "no clang found: install LLVM from llvm.org (or unpack it into tools/llvm), or set NT04_CLANG to clang's path" };
+  if (bundledErr) why = `the compiler that comes with the game (tools/llvm) could not be started (${bundledErr.status != null ? `exit code ${bundledErr.status}` : String(bundledErr.code ?? bundledErr.signal ?? bundledErr.message).slice(0, 120)})` +
+    (process.platform === "darwin" ? ". macOS may have blocked it because it came in a download: open System Settings -> Privacy & Security and allow it" : process.platform === "win32" ? ". Your antivirus may have blocked or removed it: allow the game's folder and download the game again" : "");
+  return found({ ok: false, why });
 }
+// lld run as one system's linker. (On Linux the bundled lld asks for libxml2, which it uses only for Windows manifests:
+// make-release.mjs puts a stand-in in tools/llvm/lib, found through lld's own search path $ORIGIN/../lib, so it
+// starts on systems without libxml2.)
+function runLld(lld, flavor, args) {
+  execFileSync(lld, ["-flavor", flavor, ...args], { stdio: "inherit", windowsHide: true });
+}
+// the WebAssembly build's compiler, and the native build's (x86-64), as the launcher reports them
+export function findClang({ fresh = false } = {}) {
+  const t = findTools({ fresh, want: "wasm" }); return t.ok ? { ok: true, clang: t.clang, lld: t.lld, version: t.version } : t;
+}
+export function findNativeTools({ fresh = false, target } = {}) {
+  const t = findTools({ fresh, want: "x86" }); if (!t.ok) return t;
+  const tgt = target ?? (process.platform === "win32" ? "x86_64-pc-windows-msvc" : process.platform === "darwin" ? "x86_64-apple-darwin" : "x86_64-linux-gnu");
+  return { ok: true, clang: t.clang, lld: t.lld, version: t.version, target: tgt };
+}
+// Which build "Build game code" makes here: the native one on x86-64 (the game code compiled for this processor), the
+// WebAssembly one elsewhere (Apple processors: the recompiled code's float operations are SSE instructions)
+export const buildKind = () => process.arch === "x64" ? "native" : "wasm";
 
 // ---------------------------------------------------------------- command line: hottest functions from the race samples
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

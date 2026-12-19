@@ -235,8 +235,19 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
       + `OpenGL${th ? " thread" : ""} ${(gx / m).toFixed(1)} ms (max ${gm.toFixed(0)}) + present ${(gs / m).toFixed(1)} | waited ${(gw / n).toFixed(1)} ms${dop ? ` | slowest op ${dop} ${dms.toFixed(1)} ms` : ""}`;
     Object.assign(S, { t: now, n: 0, frame: 0, frameMax: 0, gl: 0, glMax: 0, present: 0 }); S.by.clear();
   };
+  const P = { n: 0, gap: 0, last: 0, tickGap: 0, work: 0, pres: 0, at: null, lastTick: 0, lastWork: 0, lastPres: 0 };   // (+ the worst gap's parts: perf.log)   // (presents per second and the longest gap between two: perf() for logs/perf.log)
+  // vsync (Graphics "Sync to the monitor", nt04.gfx.vsync): presents wait for the screen's refresh on the drawing
+  // thread (not the game's or the page's: the page blocks only when two presents are already waiting), so each frame
+  // is on screen for whole refreshes. Off: presented when drawn (the game's 60 against the screen's refresh showed as
+  // one frame a second held 1.4 frames long, perf.log "longest gap" ~22 ms).
+  let gfxSeen = null;
+  const vsyncCheck = () => { const g = store["nt04.gfx"] ?? null; if (g === gfxSeen) return; gfxSeen = g;
+    let on = vsync ? 1 : 0; try { const v = JSON.parse(g ?? "null")?.vsync; if (v !== undefined) on = v ? 1 : 0; } catch {}
+    N.swapInterval(on); };
   const tick = () => {
     if (closed) return;
+    const tickAt = performance.now(), tg = P.lastTick ? tickAt - P.lastTick : 0; P.lastTick = tickAt; if (tg > P.tickGap) P.tickGap = tg;
+    vsyncCheck();
     for (const [t, a, b] of N.poll()) {
       if (t === 1) { closed = true; api.onClose?.(); N.close(); return; }
       if (t === 2) keyDown(a);
@@ -250,7 +261,9 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
     if (!gl.__drawn && ((menu.open ? menu.dirty && now - menuAt > 33 : menuShown) || toastText() !== (toastKey ? toastKey.slice(toastKey.indexOf("|") + 1) : ""))) { try { context.show?.(); } catch (e) { report(e); } gl.__drawn = 1; }
     const t1 = performance.now();
     const drew = !!gl.__drawn, glAtT1 = T.gl;   // (the overlays' own calls after this are not the page's)
-    if (gl.__drawn) { try { drawOverlays(); } catch (e) { report(e); } gl.__drawn = 0; gl.__present(); }   // (only when something was drawn: a swap per pass would busy the thread)
+    const work = t1 - now; if (work > P.work) P.work = work;
+    if (gl.__drawn) { try { drawOverlays(); } catch (e) { report(e); } gl.__drawn = 0; const p0 = performance.now(); gl.__present(); const pt = performance.now(), pd = pt - p0; if (pd > P.pres) P.pres = pd; P.n++;
+      if (P.last && pt - P.last > P.gap) { P.gap = pt - P.last; P.at = { work: Math.round(work), pres: Math.round(pd), prevPres: Math.round(P.lastPres), tick: Math.round(tg) }; } P.last = pt; P.lastPres = pd; }   // (only when something was drawn: a swap per pass would busy the thread)
     T.on = showStatus; if (T.on && drew) { const p = performance.now() - t1; T.gl = glAtT1; timingFrame(t1 - now + T.deliver, p); T.deliver = 0; } else if (!T.on) { T.gl = 0; T.by.clear(); T.deliver = 0; T.reset = true; }
     slow("frame", t1 - now, "present", performance.now() - t1);
     setTimeout(tick, 2);
@@ -260,6 +273,9 @@ export function startWindowHost({ width = 1280, height = 960, title = "NASCAR Th
   for (const k of (process.env.NT04_WINDOW_KEYS ?? "").split(",").filter(Boolean)) { const [ms, code] = k.split(":"), sc = +Object.keys(CODES).find(c => CODES[c] === code);
     if (sc) { setTimeout(() => { log(`game window: test key ${code}`); keyDown(sc); }, +ms); setTimeout(() => key("keyup", sc), +ms + 120); } }
   const api = {
+    perf: () => { let page = null; try { page = JSON.parse(vm.runInContext("typeof perfPage === 'function' ? perfPage() : 'null'", context)); } catch {}
+      const r = { fps: P.n, gap: Math.round(P.gap), worst: P.at, maxWork: Math.round(P.work), maxPres: Math.round(P.pres), maxTick: Math.round(P.tickGap), page };
+      P.n = 0; P.gap = 0; P.at = null; P.work = P.pres = P.tickGap = 0; return r; },
     // a message from the game: a string, or bytes (Uint8Array / Buffer / ArrayBuffer; the page wants an ArrayBuffer of its own)
     deliver: data => { if (typeof data !== "string" && !(data instanceof ArrayBuffer)) { const u = data instanceof Uint8Array ? data : new Uint8Array(data); data = u.byteOffset === 0 && u.byteLength === u.buffer.byteLength && !(u.buffer instanceof SharedArrayBuffer) ? u.buffer : u.slice().buffer; }
       // (an error in the page's handling must not stop the game: it is reported once per kind)

@@ -27,7 +27,7 @@ import { installQualifying } from "./qualifying.mjs";
 import { loadCustomMusic, applyCustomMusic, MUSIC_ID_BASE } from "./custom-music.mjs";
 import { BRAND_STEP, brandSplg, brandEntry, decalBoxes, prepareLogo, makeDecal } from "./sponsor-decals.mjs";
 import { installSillySeason, repairGenerated, resetCareerTables, CONTRACTS, SPONSOR_DEALS, applyPoolRemoved } from "./silly-season.mjs";
-import { archiveSeason, resetHistoryTables } from "./career-history.mjs";
+import { archiveSeason, noteRides, resetHistoryTables } from "./career-history.mjs";
 import { D3D } from "../xbox/d3d-hle.mjs";
 import { WasmJit, WasmCache } from "../cpu/wasm-jit.mjs";
 import { NullRenderer } from "../render/renderer.mjs";
@@ -342,6 +342,26 @@ export class GameCode {
     if (config?.qualifying) installQualifying(this, config.qualifying);
     // the career off-season (silly-season.mjs): the launcher's Career tab settings instead of the game's 0xB0260
     installSillySeason(this, config?.sillySeason ?? {});   // (off: only records the game's own off-season for the report)
+    // AI pit stop times (installPitVariation): the launcher's "AI pit stops" settings
+    this.installPitVariation();
+    // chase camera bounce (installCameraSteady): the Graphics setting "Camera bounce"
+    this.installCameraSteady();
+    // Rookie stripe (0x50680, car CRID in EAX, scheme CTID in ESI): rookie status DSTT 2 / pool driver, or else the
+    // driver's rookie year equal to the paint scheme's year (CRSK CSKY). The game's schemes are all its 2003 ones and a
+    // career never changes them, so its 2003 rookies (McMurray, Biffle, Mears, ...) kept the stripe every season after.
+    // In a career that last test now counts only in the season being played (RKYR = GINF YEAR).
+    this.hooks.set(0x50680, c => {
+      const crid = c.r[0], ctid = c.r[6]; c.passThrough = 0x50680; const r = this.nested(0x50680, [], { eax: crid, esi: ctid }) & 0xff;
+      try {
+        const T = n => this.db?.tables.get(n)?.rows ?? [], g = T("GINF")[0];
+        if (!r || g?.GMOD !== 2) return r;
+        const car = T("CARS").find(x => x.CRID === crid), d = car && T("DRVR").find(x => x.DRID === car.DRID);
+        if (!d || d.DSTT === 2 || d.DSTT === -1) return r;
+        return d.RKYR === g.YEAR ? r : 0;
+      } catch { return r; }
+    });
+    // (first: the rides as the season ended, for its history, before retirements and moves change the cars)
+    { const off = this.hooks.get(0xb0260); this.hooks.set(0xb0260, c => { try { noteRides(this.db); } catch (e) { this.log(`career history: ${e.message}`); } return off(c); }); }
     // a career's season history: the race results kept before the next season deletes them (career-history.mjs)
     this.onResultsReset = () => { const n = archiveSeason(this.db); if (n) this.log(`career history: kept ${n} race results`); };
     this.unlockAllHook();
@@ -859,6 +879,77 @@ export class GameCode {
     const self = this, entries = new Array(count), mineAt = i => i >= PAINT_BASE && i < PAINT_BASE + mine;
     for (let i = 0; i < count; i++) entries[i] = i < n ? t.entries[i] : sp(i) ? { get size() { return self.sponsorPaint(t, i, made, fe).length; } } : mineAt(i) ? { get size() { return make(paints[i - PAINT_BASE], i).length; } } : { size: 0 };
     return this.withCarPaints({ ...t, count, entries, entry: i => i < n ? t.entry(i) : sp(i) ? this.sponsorPaint(t, i, made, fe) : mineAt(i) ? make(paints[i - PAINT_BASE], i) : t.entry(0) }, stock, dir, fe, budget);
+  }
+  // Chase camera bounce. The chase camera's update 0x31810 ends with 0x121900(cam, x, y, z) (the eye: the car's
+  // position plus the camera's offset turned to the car's heading, return address 0x31D18) and 0x121950(cam, pitch,
+  // roll, yaw) (angles in 1/2^24 turns, from the eye toward the car, roll following the car's; return 0x31D29). Both
+  // follow the car body, so its hop over every seam and bump moves the whole picture (bot at Daytona: the eye's height
+  // steps 0.32-0.45 ft a frame on a smooth climb, the pitch +-0.05 deg). this.camSteady (0 the game's, 1 reduced,
+  // 2 steady; the page's Graphics setting, main.mjs "cam") runs the eye's height and the pitch through an alpha-beta
+  // filter (follows a steady climb or dip without lag, drops the frame-to-frame shake) and eases the roll; the heading
+  // and the eye's position along the track are the game's. A jump (a reset, a new car) starts the filter over.
+  installCameraSteady() {
+    this.camSteady = +(process.env.NT04_CAM_STEADY ?? 0) || 0;
+    const m = this.mem, F = new Float32Array(1), U = new Uint32Array(F.buffer);
+    const f32 = u => { U[0] = u; return F[0]; }, u32 = f => { F[0] = f; return U[0]; };
+    const wrap = d => ((d + 0x800000) & 0xffffff) - 0x800000;
+    const states = new Map(), st = cam => { let x = states.get(cam); if (!x) states.set(cam, x = { z: { s: 0, v: 0, on: false }, pitch: { s: 0, v: 0, on: false }, roll: { s: 0, on: false } }); return x; };   // (per camera: the mirror's own updates come between)
+    const ab = (st, x, a, b, jump, delta = (p, q) => p - q) => {   // alpha-beta: s follows x with its own rate v
+      if (!st.on || Math.abs(delta(x, st.s + st.v)) > jump) { st.s = x; st.v = 0; st.on = true; return x; }
+      const p = st.s + st.v, r = delta(x, p); st.s = p + a * r; st.v += b * r; return st.s; };
+    const level = () => { const k = this.camSteady | 0; return k === 1 ? [0.45, 0.08, 0.5] : k >= 2 ? [0.2, 0.02, 0.2] : null; };
+    this.hooks.set(0x121900, c => {
+      const cam = c.arg(0), x = c.arg(1), y = c.arg(2); let zz = c.arg(3);
+      const L = level();
+      if (L && (m.r32(c.r[4] - 4) >>> 0) === 0x31d18) zz = u32(ab(st(cam).z, f32(zz), L[0], L[1], 6));
+      else if (states.has(cam)) states.get(cam).z.on = false;
+      m.w32(cam + 4, x); m.w32(cam + 0x2c, x); m.w32(cam + 8, y); m.w32(cam + 0x30, y); m.w32(cam + 0xc, zz); m.w32(cam + 0x34, zz);
+      return cam;
+    });
+    this.hooks.set(0x121950, c => {
+      const cam = c.arg(0); let p = c.arg(1) | 0, r = c.arg(2) | 0; const yw = c.arg(3);
+      const L = level();
+      if (L && (m.r32(c.r[4] - 4) >>> 0) === 0x31d29) {
+        const { pitch, roll } = st(cam);
+        p = Math.round(ab(pitch, p, L[0], L[1], 0x1c71c7 /* 40 deg */, (q, w) => wrap(Math.round(q - w)))) & 0xffffff;
+        if (!roll.on || Math.abs(wrap(r - roll.s)) > 0x1c71c7) { roll.s = r; roll.on = true; } else roll.s = roll.s + wrap(r - roll.s) * L[2];
+        r = Math.round(roll.s); if (p & 0x800000) p -= 0x1000000;
+      } else if (states.has(cam)) { const x = states.get(cam); x.pitch.on = false; x.roll.on = false; }
+      m.w32(cam + 0x14, p); m.w32(cam + 0x38, p); m.w32(cam + 0x18, r); m.w32(cam + 0x3c, r); m.w32(cam + 0x1c, yw); m.w32(cam + 0x40, yw);
+      return cam;
+    });
+  }
+  // AI pit stop times. The game's AI stops all take the same ~16 s in the stall: the crew's service. The stall state's
+  // update 0x2AE00(ctl) (cdecl, every frame while a car is in its stall) waits for the crew (0x18300(ctl) in EAX: busy)
+  // and, once [ctl+0x15D] (in service) is set and the crew is done, clears it and asks for state 5 (pull away,
+  // 0x2C7D0(ctl, 5)) once. Skipping that update while a hold runs keeps the car in its stall: each AI stop gets
+  // 0..vary s more, and with the bad-stop chance (%) 5-12 s more (a fumbled tyre, a stuck lug nut). (Holding back
+  // the 0x2C7D0 request itself left the car there for good: it is asked for once.) Car index [ctl+0xC]; [ctl+0x2C] -1
+  // = an AI car (players' stops are never touched). Settings: launcher Play tab (NT04_PIT_VARY / NT04_PIT_BAD) or the
+  // configuration's "pitStops": { "vary": s, "bad": % }. Both 0: no hook, the game's stops.
+  installPitVariation() {
+    const vary = Math.max(0, Math.min(30, +(process.env.NT04_PIT_VARY ?? this.config?.pitStops?.vary ?? 0) || 0));
+    const bad = Math.max(0, Math.min(100, +(process.env.NT04_PIT_BAD ?? this.config?.pitStops?.bad ?? 0) || 0));
+    if (!vary && !bad) return;
+    const m = this.mem, hold = new Map();     // car -> game clock (ms) from which it may pull away
+    this.pitHolds = { n: 0, bad: 0, extra: 0 };
+    this.log(`pit stops: AI stops vary by up to ${vary} s, bad stops ${bad} %`);
+    this.hooks.set(0x2ae00, c => {
+      const ctl = c.arg(0) >>> 0;
+      try {
+        if (((m.r8(ctl + 0x2c) << 24) >> 24) === -1 && m.r8(ctl + 0x15d) && !(this.nested(0x18300, [], { eax: ctl }) & 0xff)) {
+          const k = m.r32(ctl + 0xc) | 0, now = m.r32(0x28a5bc) >>> 0; let h = hold.get(k);
+          if (h === undefined || h - now > 60000) {
+            let extra = Math.random() * vary; const isBad = Math.random() * 100 < bad; if (isBad) extra += 5 + Math.random() * 7;
+            h = now + Math.round(extra * 1000); hold.set(k, h);
+            const P = this.pitHolds; P.n++; P.extra += extra; if (isBad) { P.bad++; this.log(`pit stops: a bad stop for car ${k} (+${extra.toFixed(1)} s)`); }
+          }
+          if (now < h) return 0;              // (the crew "is not done yet": the update again next frame)
+          hold.delete(k);
+        }
+      } catch {}
+      c.passThrough = 0x2ae00; return this.nested(0x2ae00, [ctl]);
+    });
   }
   // The game's own paints replaced (nt04-config rosterCarPaints): entry CTID made from roster/paint/stock_<CTID>.png in
   // that entry's own format (its own size, or the high-resolution DXT5 one for a picture over 724 px), and the

@@ -388,7 +388,19 @@ function hudStartFix() {
 }
 function sendRace() { let m = null; try { m = hud.sample(g.stepNo * vm.frameMs); } catch (e) { if (!sendRace.warned) { sendRace.warned = true; console.log("race hud:", e.message); } } if (m) { checkAchievements({ race: m, db: g?.db }); client?.send(JSON.stringify(m)); } }
 function sendUI() { const msg = ui.frame(vm, game.assets); if (msg) client.send(msg); }
+// logs/perf.log: one line a second while a race screen (10/...) is up: the game's speed (60 = real time), its slowest
+// step, frames that started late, frames captured / not, and the window's presents and longest gap between two, for
+// "it was choppy" afterwards without the status line (kept under 2 MB: the older half goes to perf.old.log)
+let winPerf = null;
+function perfLine(dg) {
+  if (!vm.screens.some(s => s.group === 10)) return;
+  try { const f = join(here, "..", "logs", "perf.log"); mkdirSync(dirname(f), { recursive: true });
+    if (existsSync(f) && fsMod.statSync(f).size > 2e6) fsMod.renameSync(f, join(dirname(f), "perf.old.log"));
+    const w = winPerf; winPerf = null;
+    appendFileSync(f, `${new Date().toISOString()} game ${emuFps} fps, slowest step ${dg.step} ms, late ${dg.late}, sent ${dg.sent} skipped ${dg.skipped}${w ? ` | window ${w.fps} fps, longest gap ${w.gap} ms${w.worst ? ` (page ${w.worst.work}, present ${w.worst.pres}, previous present ${w.worst.prevPres}, loop gap ${w.worst.tick})` : ""}; max page ${w.maxWork}, present ${w.maxPres}, loop gap ${w.maxTick}${w.gc ? ` | window thread: gc ${w.gc.n}x ${w.gc.ms} ms (longest ${w.gc.max} ${w.gc.kind}), longest message ${w.msgMax} ms (${w.msgKind}), event loop delay max ${w.loopMax} ms` : ""}${w.page ? ` | page: ${w.page.mode} fps mode${w.page.lite ? " (in-between off)" : ""}, drew ${w.page.draws}, frames ${w.page.frames}, waits ${w.page.waits}, ahead ${w.page.ahead}, restarts ${w.page.snaps}, longest draw ${w.page.maxDraw} ms, gfx ${w.page.gfx}` : ""}` : ""} | screens ${vm.screens.map(s => s.group + "/" + s.screen).join(" ")}\n`); } catch {}
+}
 function sendInfo() {
+  { const q = remote?.diag; perfLine({ step: Math.round(stepMax), late: lateFrames, sent: q?.sent ?? 0, skipped: q?.noCredit ?? 0 }); }
   if (!client) return;
   // diagnostics: frames sent / not captured because the page had not acknowledged earlier ones, acknowledgement time,
   // the slowest emulator frame of the second
@@ -553,6 +565,8 @@ function clientMsg(data) {
   let msg; try { msg = JSON.parse(typeof data === "string" ? data : Buffer.from(data).toString()); } catch { return; }
   if (msg.t === "hello") { remote?.reset(); ui.reset(); }
   else if (msg.t === "ack") remote?.ready();
+  else if (msg.t === "cam") { if (g) g.camSteady = Math.max(0, Math.min(2, msg.v | 0)); }   // (Graphics "Camera bounce": gamecode installCameraSteady)
+  else if (msg.t === "fps") { if (remote) remote.half = msg.fps === 30; }   // (the page's frame rate setting: 30 = every other frame recorded and sent)
   else if (msg.t === "pad" && g?.pads) g.pads.set(msg.port ?? 0, msg);
   else if (msg.t === "musicSkip") skipMusicPending = true;
   else if (msg.t === "movieEnd") movieEnded(msg.id, msg.reason | 0);
@@ -580,6 +594,7 @@ if (!headless) {
     w.on("message", m => {
       if (m.t === "send") clientMsg(m.d);
       else if (m.t === "log") console.log(m.m);
+      else if (m.t === "perf") winPerf = m;
       else if (m.t === "pads") { winState.pads = m.pads; winState.store = m.store; winState.at = Date.now(); }
       else if (m.t === "http") { let r; try { r = answer(new URL(m.url, "http://localhost")); } catch (e) { r = [500, {}, String(e?.message ?? e)]; } w.postMessage({ t: "http-res", id: m.id, r }); }
       else if (m.t === "closed") { console.log("game window closed"); process.exit(0); }

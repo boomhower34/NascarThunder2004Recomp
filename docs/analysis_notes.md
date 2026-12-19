@@ -5220,3 +5220,232 @@ a second recorder fed the same calls and every message compared byte for byte).
   Now the gathered race is kept while the same race (table, RAID, session, lap counts not gone back) comes back, and
   game time spent paused is left out of the board's lap times, gaps and pit times (race.off).
 - Test: _to_delete/bench/pausehud.mjs (bot race, pause, resume): laps led and gaps carry on as before the pause.
+
+## 2026-12-03 — frame rate option: 30 / 60 / 120
+- Setting nt04.gfx.fps (controls page "Frame rate", F10 menu Graphics, default 60). The game always simulates at 60.
+- 30: the page tells the server ({ t: "fps" }, sent on connect and on change); gl-remote's nextRecording then records
+  a frame only when the last recorded one is two steps back (recStep / halfWait, the step in between is taken up
+  again in stepBegin). A screen the game draws at 30 itself keeps all its frames; long calls (urgent) as before.
+  Saves the recording, packing and drawing of every other frame.
+- 120: in the page (play-client.js midFrame). When frame N comes in, its resources are applied and an in-between frame
+  is drawn at once: N's commands with the vertex constants halfway between N-1's and N's; N itself is drawn 1/120 s
+  later (interp.pending, paceTick; at once if the next frame is already there). Constants are incremental, so both
+  frames are followed draw by draw (CA through N-1, CB through N, CM the blend); N's draws are matched to N-1's by a key
+  (prim, count, index buffer, program, target, first vertex buffer) looking up to 64 draws ahead. Registers that
+  jump (sum |b-a| > 0.2 sum (|a|+|b|) over the range: camera cuts, wheels spinning) take N's values. Geometry and
+  textures are N's. Costs one extra draw pass per frame and half a frame of delay.
+- Test (_to_delete/bench/interp.mjs, sparks stream through the window on the VM): 96-97 % of draws matched, 3-10
+  jumping ranges a frame; the in-between pictures sit between their neighbours (cars, camera). The F9 page line shows
+  "+ N in-between (M% matched, J jumps/frame)".
+
+## 2026-12-04 — season history: retired drivers' teams
+- The season's results and rides were archived when the game deletes them (start of the next year), which is after
+  the off-season (0xB0260) has retired drivers and moved others: a retiree had no active car then, so his rows got
+  no team (TMID 255) and no SHSD ride; a driver who moved got his new team for the old season.
+- Now noteRides (career-history.mjs) writes SHSD for the finished season from a hook in front of 0xB0260 (gamecode,
+  both the game's own and our silly season), and archiveSeason uses those rides. historyData: a result row without a
+  team takes the season's ride, else (seasons kept before this fix) the driver's parked car (a retiree whose team
+  folded keeps his DRID on it). The player's Career 3 save: Nemechek (#25 Hendrick), Nadeau (#01 MB2), Bodine (#11
+  Brett Bodine Racing) shown again for 2003. A retiree whose car went to another driver can't be recovered for
+  seasons already kept; from now on it is right.
+
+## 2026-12-04 — rookie stripe after the rookie season (career)
+- 0x50680 (CRID in EAX, scheme CTID in ESI) picks the rookie-stripe paint: CTYP 7 never; DSTT 2 (rookie) or -1
+  (pool) always; else, in the modes it checks (0x175010 on 0x2F3990: 3 / 7, or 4 with 0xB00B0 = 0), when the
+  driver's RKYR equals the scheme's year CRSK CSKY. Every scheme of the game is a 2003 one and a career never changes
+  them, so the 2003 rookie class (McMurray, Mears, Sprague, Biffle, Gaughan, Bigley) kept the stripe every season (the
+  game's own behaviour; they are DSTT 0 after their first season).
+- gamecode hooks 0x50680: the game's answer, but in a career (GMOD 2) a driver who is not DSTT 2 / -1 has the stripe
+  only when RKYR = GINF YEAR. New rookies (DSTT 2) as before.
+- Test _to_delete/bench/rookie-test.mjs on the player's Career 3 (2004): stripe on the six 2003 rookies before, on
+  none after.
+
+## 2026-12-05 — logs/perf.log (choppy races)
+- Player: "a bit choppy again", during a race. hitches.log only has gaps over 100 ms; the race at 00:49-00:56 UTC
+  had the game at full speed (slowest steps 9-11 ms) and two 115-122 ms window gaps.
+- Now main.mjs writes logs/perf.log, one line a second while a race screen (10/...) is up: game fps (60 = real time),
+  slowest step, late frames, frames captured / skipped, and the window's presents that second and its longest gap
+  between two (window-host perf(), sent by window-worker every second). Under 2 MB (older half: perf.old.log).
+
+## 2026-12-05 — AI pit stop times (user: "all basically the same for every driver"; a small chance of a bad stop)
+- Stall exit: the controller's state setter 0x2C7D0(ctl, state) (cdecl; car index [ctl+0xC]; state = race table
+  [0x2F32D8] + k * 0x68 via 0xBA870 / 0xBA880). On entering 6 (0x2AB00) the service starts; the stall update
+  0x2AE00(ctl), every frame, waits while the crew is busy (0x18300(ctl) in EAX), then, with [ctl+0x15D] (in service)
+  set, clears it and calls 0x2C7D0(ctl, 5) once (12 when the race state is 7) and 0x1AC30. Holding back that one
+  0x2C7D0 call left the car in its stall for good; skipping 0x2AE00 instead works (asked again next frame).
+- gamecode installPitVariation: hook 0x2AE00, AI cars only ([ctl+0x2C] == -1): when the crew is done, a hold of
+  rand(0..vary) s, + 5-12 s with the bad-stop chance; the update is skipped until the game clock [0x28A5BC] passes
+  it. Launcher Play tab "AI pit stop times" (0 / 2 / 4 / 8 s) and "Bad AI pit stops" (0 / 2 / 5 / 10 / 20 %) ->
+  NT04_PIT_VARY / NT04_PIT_BAD; configuration "pitStops": { vary, bad }. Off by default (vanilla).
+- Measured (pit-stall.mjs, Watkins Glen, long.config.json, every tank near empty): stalls 16.0-17.0 s before; with
+  vary 2 and every stop bad: 24.6, 25.0, 28.1 s, and the cars pull away normally.
+
+## 2026-12-07 — season history lost a season after a restart
+- Player: after finishing 2004, the 2003 season showed no results (and no teams but the retirees'). The save had
+  SHRR / SHRS / SHSD rows for 2004 only.
+- Cause: a table goes into a save when STAB lists it, and STAB comes from nascar.db on every load (a save does not
+  carry it). The history tables' STAB rows were added only by archiveSeason / noteRides, so after the session that
+  archived 2003, the next session's saves left SHRR / SHRS / SHSD out, and the load after that found the save without
+  them and emptied them (resetHistoryTables). (The silly season's tables are registered in applyConfig on every load,
+  so they were kept.)
+- Fix: applyConfig registers the history tables on every load (ensureHistoryTables). 2003's race results are not in
+  any save the player has; DRST (the game's own season totals) still has 2003's standings.
+
+## 2026-12-07 — 120 fps judder (player video)
+- Video at 120: the picture advanced unevenly (frame-to-frame change in the 30 fps recording alternating ~5 / ~11 with
+  repeats); perf.log: window 62-71 fps, longest gaps 20-37 ms. The in-between frame was drawn only when a single frame
+  waited; frames come unevenly, two waiting turned it off, and the 8 ms wait for the real frame made the rest uneven.
+- Now (play-client interpRender): every frame is taken in at once with its commands run quietly (state only,
+  framePass quiet), and the picture is drawn on a timeline one game frame behind: alpha = time since the newest frame
+  came / the smoothed time between frames, midFrame(newest, previous, alpha), at most 120 a second, the newest frame
+  itself once alpha reaches 1. midFrame takes both frames' starting constants (f.start) instead of the live set. Held
+  frames (loading screen) and 4:3 pictures are drawn as at 60 and start the blending over.
+- Follow-up (player: 60 fps "a little shakier than normal"): perf.log at 60 is the same as before the 120 work (racing
+  seconds: window median 63 presents, longest gap median 22 ms, in every session since 12-06). The extra presents
+  were the HUD: uiMessage redrew the picture (show) for each UI message (30 a second) between the game's frames, a
+  full post-processed picture each time at the player's 4x scale / 8x MSAA. Now a UI message only redraws when no 3D
+  frame was presented in the last 50 ms (menus, pause); in a race the next frame shows it.
+- After the HUD change the player's races present 60 a second (was 62-63), but "still a little rough": the longest
+  gap per second stays ~23 ms (one frame held ~1.4 frames each second). The window presents with swap interval 0, at
+  whatever time the frame is drawn, against the screen's own refresh. New setting nt04.gfx.vsync ("Sync to the
+  monitor", F10 Graphics and the controls page; off by default): window-host sets the swap interval from the store
+  whenever it changes (N.swapInterval -> the drawing thread before its next present), so presents wait for the refresh
+  on the drawing thread; the page waits only when two presents are already queued.
+
+## 2026-12-08 — chase camera bounce setting
+- Player: the picture bounces with the car (normal chase view). Camera objects per viewport: [0x28CF04 + v * 12] on,
+  [0x28CF08 + v * 12] the camera (type [+0x98] 3, mode [+0x9C] 0 = chase); its update 0x327F0 -> mode 0/1 0x31810:
+  eye = the car's position + the camera offset turned to the heading, then 0x121900(cam, x, y, z) (eye at +4/+0x2C,
+  return 0x31D18) and 0x121950(cam, pitch, roll, yaw) (1/2^24 turns at +0x14/+0x38, return 0x31D29; pitch from the
+  eye toward the car via 0x39520, roll = the car's roll scaled). Both ride on the car body.
+- gamecode installCameraSteady: hooks both setters (they only store); for the chase camera's own calls, with
+  camSteady 1 (reduced) / 2 (steady), the eye's height and the pitch go through an alpha-beta filter (a 0.45 / 0.2,
+  b 0.08 / 0.02: a steady climb or dip is followed without lag) and the roll is eased (0.5 / 0.2); heading and the
+  eye's position along the track untouched; filter state per camera (the mirror camera's own 0x121900 calls come in
+  between), a jump over 6 ft / 40 deg starts over. Setting nt04.gfx.cam (F10 Graphics and the controls page "Camera
+  bounce (chase view)"), sent by the page with "fps" as { t: "cam" } -> main.mjs g.camSteady; NT04_CAM_STEADY for tests.
+- Bot at Daytona (camdump.mjs, 300 frames, RMS of the frame-to-frame change of the rate): height 0.0048 ft -> 0.0022
+  (reduced) / 0.0014 (steady), pitch 0.0192 deg -> 0.0074 / 0.0037, roll 0.0018 -> 0.0007 / 0.0003; the height still
+  follows the banking (93.3 -> 51.2 ft over the stretch, 0.14 ft behind at the end).
+
+## 2026-12-08 — leaving full screen stayed full screen
+- Player: turning Full screen off left the picture filling the screen. The window opens as a normal 1280 x 960
+  window, but a maximized window (title bar double-click) or one as big as the screen looks the same after
+  SDL_SetWindowFullscreen(win, 0), and the menu said "off" for it to begin with (full = false at the start).
+- nt04-window.c n_fullscreen(0): after leaving full screen, a window still maximized is restored, and one covering
+  95 % or more of the display's usable area is resized to three quarters of it, centred (SDL_GetWindowFlags,
+  SDL_RestoreWindow, SDL_GetWindowSize / SetWindowSize / SetWindowPosition, SDL_GetWindowDisplayIndex,
+  SDL_GetDisplayUsableBounds, all SDL 2.0.5+). Built with tools/build-window.mjs (win, linux) in the cloud container.
+  Checked on the VM (Xvfb 1920 x 1080, no window manager): full 1920 x 1080 -> off 1440 x 810.
+
+## 2026-12-11 — One "Build game code": the native build, with LLVM included
+
+- The launcher's Game code card has one button. "Build game code" makes the native build (recomp-native-<platform>-x64.node) on x86-64, and recomp.wasm only where the native build cannot run (Apple processors: the recompiled float code uses SSE). The "Build the native version" button and its "install LLVM yourself" note are gone. An older recomp.wasm is still used until the native build exists.
+- Release packages now carry clang and lld from the official LLVM release (make-release.mjs --llvm, default 19.1.5) instead of wasi-sdk's WebAssembly-only clang. In tools/llvm: bin/clang, bin/lld, lib/clang/19/include/{stdint,stddef,__stddef_*}.h (all the native build includes), LLVM's licences, SOURCE.txt. The archives are .tar.xz (0.8-1.7 GB), downloaded as a stream, pinned in release/cache/pins.json, and unpacked with the system's tar (Node has no xz).
+- One lld for every linker: recomp.mjs runs it as `lld -flavor link|gnu|darwin|wasm`, so no clang driver link and no llvm-dlltool. kernel32.lib comes from `lld -flavor link /lib /def:k32.def`.
+- Dependencies checked: Windows clang.exe/lld.exe import only system DLLs (static CRT). The macOS builds use only /usr/lib libraries. On Linux, lld needs libxml2.so.2 (Windows manifests only), so tools/llvm-linux-stub/libxml2.so.2 (a 4 KB stand-in, source and version map beside it) goes in tools/llvm/lib and is found through lld's RUNPATH $ORIGIN/../lib. make-release refuses a build that needs any other non-system library.
+- recomp.mjs: findTools({want: "x86"|"wasm"}) finds clang plus any lld name beside it (NT04_CLANG / NT04_LLVM / tools/llvm/bin / PATH / install folders). A clang without the needed target (e.g. wasi-sdk's) is passed over. findClang/findNativeTools wrap it, and buildKind() says which build this machine makes.
+- Tested on the Linux VM with the extracted 19.1.7 Linux tools, through the libxml2 stand-in. A 40-function native build linked for Linux, Windows (PE with the same exports and imports as the old build: napi_register_module_v1, kernel32.dll) and macOS. The Linux .node loads; the wasm build validates. The launcher status reports kind native with compiler ok.
+
+## 2026-12-11 — One-button setup; picture upscaling hidden
+
+- The Setup tab starts with "Set up the game": a checklist (game files, game code), a disc image box with a "Choose…" button that opens the system's file dialog, one button, a bar with "Step 1 of 2 / Step 2 of 2", Stop, and the log under Details. The old Game files / Game code cards sit under "Each step on its own (advanced)".
+  - The file dialog is PowerShell's OpenFileDialog on Windows, osascript on macOS, and zenity, then kdialog, on Linux (/api/pickiso). Without one, the path can still be pasted.
+- How it runs (launcher.mjs setupStart / setupBuild, POST /api/setup): the extract is skipped when Data, default.xbe and default.exe are already there. The build is skipped when the game code is built for this default.exe; it is the native build on x86-64. The second job starts when the first one closes. Pressing the button again after a failure or Stop carries on from the missing step.
+  - The chosen image is remembered in settings.setup.iso. /api/status carries `setup` {step, error, done, files, code}.
+  - The launcher opens on the Setup tab until both are done. "Start game" without the game files goes to the Setup tab.
+- Picture upscaling is hidden while NT04_UPSCALING isn't 1. Hidden: the Textures and Overrides tabs, the Python card (including the AI loader / PyTorch notes), the "Collect the game's 3D textures" box, the Help topic and its links. This is done with a `.upscaling{display:none}` style added to the page and `window.NT04_UPSCALING` set before help.js. The endpoints and the game's use of textures/ are unchanged.
+- Release README: step 2 is now "Choose… → Set up the game"; the Python note is gone.
+- Tested: launcher on the VM with an empty Data folder (status, the error for a missing image or a missing file, the error when there is no dialog, the style injected, Help without the textures topic), and the page in Chromium against a mock in five states (to do, copying, building, failed, done). No errors from the launcher page.
+
+## 2026-12-14 — make-release fixes from the first real run
+- "tar: Cannot connect to F: resolve failed": in Git Bash, `tar` is GNU tar, which reads `F:\...` as a remote host. On Windows, make-release now runs the system's own `%SystemRoot%\System32\tar.exe` (bsdtar, which reads xz). If only a GNU tar is there, it adds `--force-local`.
+- LLVM 19.1.5 has no macOS ARM64 build (404). macos-arm64 now takes 19.1.7 (LLVM_FOR); the other platforms stay on 19.1.5, already downloaded and pinned. `--llvm X` still sets one version for all. The licence texts are fetched for each version used.
+
+## 2026-12-14 — Play tab reorganized
+- The Play tab is now four cards.
+  - **Play**: Start / Stop / status and the Controls & graphics link, the setup warning, and the game's log folded under "Game messages".
+  - **Game options**: groups for Starting the game (Start at, Unlock everything), On track (Catch fence distance), AI pit stops (times, bad stops) and Pictures (Collect 3D textures, hidden while upscaling is). Each setting has a label above it and a one-line explanation under it.
+  - **Online**: same fields; netShow still shows and hides them.
+  - **Advanced** (folded): the launcher↔game port and the /replay link.
+- The element ids are unchanged, so the page script was not touched. Only CSS was added: .opts / .opt / h3.sub. The previous file is in _to_delete/launcher.pre-playtab.mjs.
+
+## 2026-12-14 — 120 fps: cars no longer shake (draw matching), and a steady timeline
+- Measured on a recorded race (`_to_delete/bench/sparks2.bin`, frames 40-140; match-an.mjs / match-new.mjs).
+  - Old matching (the next same-key draw within 64): of about 81k draws that set registers, 25% got no match and so weren't blended, and about 3% were blended with another draw's values.
+  - The game draws the 43 cars, with identical keys, in a different order each frame, so a car took another car's matrix or none, and shook against the smoothly blended camera.
+- New matching (play-client interpPrep, once per pair of frames): N-1 is indexed by exact key and by a loose key (primitive, count, program, target, for dynamic vertex buffers). It also keeps a log of where each register is set, so its value after any draw can be looked up.
+  - Each N draw with registers takes the unused candidate (12 either side of the expected place) whose values for those registers are nearest.
+  - N-1's values go into f.mA and the blend/jump/none flags into f.mOk; midFrame then only interpolates.
+  - Result on the same frames: 97.7% blended, about 1 jump per frame; 1.2 ms per frame on the VM (prep-time.mjs).
+- New timeline (interpClock): frames now carry their game step: gl-remote puts `step` first in the IGL2 JSON (then hold, fit43), and the page reads it from the head of a queued message (frameHead) without parsing.
+  - A clock in steps runs at real time and is steered (±25%) so that about 1.25 steps of frames wait ahead.
+  - A frame is taken in when the clock reaches it, and the picture is N-1 blended toward N by the clock's place between their steps. If no frame is there, the clock waits (counted as "waits").
+  - More than 6 steps behind, or a step that goes back or jumps: restart.
+  - Old frames without steps count as one step each.
+- Simulation (`_to_delete/bench/interp-sim.mjs`, 144 Hz screen, ±0-8 ms arrival jitter, 5% of frames 12 ms late): the unevenness from one picture to the next drops from 3.6-4.7 ms to about 0.5 ms of motion. Cost: about 1 game frame more latency than before (~20 ms).
+- Drawing pace: in a browser every animation frame is drawn. In the game window it's at most 120 a second with vsync off, and paced by the presents with vsync on.
+- The F9 line shows "% matched, jumps/frame, ahead (steps waiting), waits, restarts".
+- The previous files are in _to_delete/play-client.pre-interp2.js and gl-remote.pre-interp2.mjs.
+
+## 2026-12-14 — 120 fps still shook on the player's PC: the graphics card can't keep up
+- perf.log from the player's race after the matching fix (21:11-21:12 UTC):
+  - Before the race the window ran at 87-167 pictures a second (vsync on, a 165 Hz screen).
+  - In the race it ran at 48-51, fewer than the game's 60, so frames were dropped and it looked worse than 60 fps.
+  - The same settings at 60 fps had held 60 (20:40).
+  - Settings: nt04.gfx aa 8, scale 4 (2560x1920), af 16, fxaa, sharpen 25, bloom 15, fps 120, vsync 1.
+  - Every in-between picture is a full redraw of the scene at that size, so 120 fps doubles (at 165 Hz with vsync, nearly triples) the graphics card's work.
+- play-client: if fewer than 1.3 pictures are drawn per game frame for 2 seconds in a row, 120 fps turns its in-between pictures off ("lite"): each game frame is drawn once, on the steady clock.
+  - The F9 status line says so, and so does the F10 Frame rate line ("too heavy (N/s): shown as 60…", through localStorage nt04.fpsNote).
+  - Any graphics change tries again.
+
+## 2026-12-16 — Still shaking: what the log shows, and more detail in perf.log
+- Race on 12-17 00:20-00:21 UTC: the saved graphics (logs/window-settings.json, nt04.gfx) were still scale 4, aa 8, af 16, fxaa, sharpen 25, bloom 15, fps 120, vsync 1.
+  - nt04.fpsNote {rate 57}: the new check had found the card too slow and turned the in-between pictures off.
+  - The window ran at 155-167 pictures a second in screens 3/10, and 49-66 once the race was drawn (00:21:15+).
+  - Nearly every second had one gap of 26-33 ms between two presents (at 165 Hz the usual gap is 6 ms; at 60 it's 16.7). That's the same once-a-second hitch reported at 60 fps since early December (22-28 ms).
+- perf.log now has, each second:
+  - for the worst gap: the page's work before that present, that present's time, the previous present's time and the loop gap;
+  - the maximum page work, present time and loop gap;
+  - from the page (perfPage): mode, in-between off or not, pictures drawn, game frames taken in, waits for a frame, steps ahead, restarts, longest draw, and the graphics settings in force.
+  - window-host perf() calls perfPage in the page.
+
+## 2026-12-17 — The once-a-second hitch: frames arrive unevenly and were drawn as they came
+- Player's race, 02:54-02:56 UTC, at light settings (scale 1, aa 0, fps 60, vsync on):
+  - game 60 fps, slowest step 9-16 ms, window 60 fps, yet every second's longest gap between presents was 21-32 ms.
+  - At that gap the page had worked 4-7 ms, the present took 0-1 ms and the window loop's gap was 2-6 ms. So the window wasn't busy: there was simply no new frame to draw.
+  - Frames from the game come in bunches (two close together, then a long wait), and at 60 fps each was drawn as soon as it was there.
+  - (The 3/x screens ran at 30 with 37-39 ms gaps, the same pattern at 30.)
+- Fix: the game window now draws every frame rate on the steady clock (interpClock, about 1.25 steps of frames kept ahead). At 60 and 30 each frame is drawn once (a = 1, midFrame without matching), and at 120 with the in-between pictures as before.
+  - It costs about 20 ms more latency than drawing on arrival.
+  - Browser pages at 60 / 30 keep the old pacing.
+- The previous file is in _to_delete/play-client.pre-clock60.js.
+
+## 2026-12-17 — Still a jolt each second with the steady clock: the window thread stalls
+- Race 03:54-03:55 UTC (scale 1, aa 0, fps 120, vsync 1):
+  - The clock worked: waits 0, 1.25 steps ahead, 60 frames drawn a second (in-between off).
+  - Yet every second still had one gap of 23-29 ms between presents. The page worked 6-9 ms on the frame before it, and the longest loop gap in each second was 16-22 ms.
+  - So the window thread itself is held up for about 20 ms once a second. Suspects: a garbage collection (every frame arrives as a new ArrayBuffer of 100 KB-1 MB, so external memory grows fast), or a long message.
+- Also: with the in-between pictures on, one picture took the page 16-20 ms (longest draw) at scale 1, so 120 fell back to "off" by itself. Blending re-uploads all 192 constant registers per draw run; that's the next thing to make cheaper.
+- window-worker.mjs now reports to perf.log, each second:
+  - its garbage collections (count, total, longest and kind, through a PerformanceObserver "gc");
+  - the longest message handling and what it was;
+  - the event loop's longest delay (monitorEventLoopDelay).
+
+## 2026-12-19 — Pulled 19 commits from GitHub (Jordan Leich's pull requests #1-#13)
+- New: achievements (tab and in-game pop-ups), custom MP3 music (Music tab, music/ folder, R3 skips a track), a Cheat tab (lucky / unlucky day race relationships, career money through the launcher↔game IPC channel), EA video intro audio, the Talladega night map orientation, "Xbox" menu text changed to PC, driver portraits and a #5 paint in roster/, and tests/.
+- Merge: my unpushed changes were stashed, the pull fast-forwarded, and the stash was reapplied.
+  - launcher.mjs: both sides kept: the new tabs, imports, IPC spawn and lucky/unlucky settings, plus pit stop settings, one-button setup, the hidden upscaling and the reorganized Play tab. Conflicts were resolved by hand.
+  - help-ui.js: the Achievements topic was added to T0 (the upscaling filter kept).
+  - gamecode, main, window-host and play-client merged by themselves.
+- Copied to the working folder: 30 code/test files (the previous ones are in _to_delete/pre-pull-2026-12-19). Not copied: roster/ (roster.json, the portraits 100 and 106-110 and carx_14_1 differ from the player's own) and Launch.bat.
+- Checks:
+  - Syntax of every changed file passes.
+  - The launcher starts and serves the new tabs and /api/achievements.
+  - Self-tests pass: achievements, career-money, music, music-skip, music-encode, race-relationship-cheat, uis-track-photo, uis-save-text (with Data), x86-simd.
+  - tests/launcher-selftest.mjs fails on origin/main too: it expects 2 achievements but achievements.mjs now lists 8.
+- My changes are not committed or pushed.
+- Roster merged in (keeping ours; the previous roster.json is in _to_delete/pre-roster-merge):
+  - their 23 gameDrivers added (no id overlapped ours: 34, 17, 6, 18). Their portrait numbers 100-121 clashed with ours (100, 105-110), so their pictures got free numbers 111-132 (uis_drpo and uis_drps copied under the new names, poid changed to match). Kitt Paint (poid 0) has no picture of its own.
+  - their car 14 scheme ("Unused Paint Scheme", layout game) added as our 4th car 14 scheme: carx_14_4.png / .src.png. Our carx_14_1-3 are kept.
+  - The launcher's roster API loads 27 gameDrivers.
