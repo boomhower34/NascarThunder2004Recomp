@@ -9,7 +9,7 @@
 
   // [path, label, hint, min, max] — a number; [path, label, hint] with no range — a switch
   const GROUPS = [
-    { title: "Silly season", text: "After the last race of each career year the game retires a few drivers and fills their rides. Off: the game's own code, exactly as on the Xbox. On: the same rules run here, with the numbers below (the defaults are the game's) and the extra parts you switch on.", fields: [
+    { title: "Silly season", text: "After the last race of each career year the game retires a few drivers and fills their rides. Off: the game's own code, exactly as on the PC. On: the same rules run here, with the numbers below (the defaults are the game's) and the extra parts you switch on.", fields: [
       ["enabled", "Use these settings", "off: the game's own silly season"],
       ["fixes", "Fix the game's mistakes", "a Cup driver's Busch-series record is the same person: it no longer retires on its own (parking his Cup car) or gets promoted into a second Cup car; a promoted Busch driver's seat is filled instead of parked; a driver moved once can move again"],
       ["news", "Career news", "each move as a line in the career news ticker (\"Silly Season\")"] ] },

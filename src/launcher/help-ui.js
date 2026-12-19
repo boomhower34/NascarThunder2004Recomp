@@ -53,7 +53,7 @@
         <tr><td>${k("Enter")} / ${k("Esc")}</td><td>Skip a movie</td></tr>
       </tbody></table>
       <h4>Controllers</h4>
-      <p>Every connected gamepad works as an Xbox controller. The first one shares player 1 with the keyboard; more pads become players 2–4. Xbox, PlayStation and most other pads map by button position: LB = White, RB = Black, Menu/Options = Start, View/Share = Back.</p>
+      <p>Every connected gamepad works as a PC controller. The first one shares player 1 with the keyboard; more pads become players 2–4. PC, PlayStation and most other pads map by button position: LB = White, RB = Black, Menu/Options = Start, View/Share = Back.</p>
       <h4>Steering wheels</h4>
       <p>Open the <b>Controls &amp; graphics</b> page while the game runs, pick your wheel, and move each control (steering, throttle, brake, buttons) when asked; the page shows every axis and button live. You can set the full lock angle, the centre dead zone and the pedal curve. Set-ups made earlier in the browser version can be copied over on the same page (check the axes afterwards).</p>` },
     { id: "gfx", title: "Graphics, sound and display", tags: "graphics catch fence pop-in fade distance antialiasing render scale texture filtering anisotropic volume sharp", body: `
@@ -173,7 +173,7 @@
         <li><b>Main</b> preset: saves in <code>save/</code> and your set-up in <code>roster/</code>, inside the game folder.</li>
         <li>Other presets: <code>presets/&lt;name&gt;/save/</code> and <code>presets/&lt;name&gt;/roster/</code>.</li>
         <li>To back up a preset, copy its folder while the game is stopped.</li>
-        <li>Saves work like the Xbox's: profiles, seasons, careers and system settings each sit in their own folder under <code>save/E/UDATA</code>.</li>
+        <li>Saves work like PC saves: profiles, seasons, careers and system settings each sit in their own folder under <code>save/E/UDATA</code>.</li>
         <li>If the game can't save, it writes the reason to <code>fs.log</code> in that preset's save folder.</li>
       </ul>` },
     { id: "trouble", title: "Troubleshooting", tags: "problem error slow stuck unable to save crash help fix", body: `

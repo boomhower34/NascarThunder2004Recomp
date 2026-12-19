@@ -66,9 +66,14 @@ export function openScreen(dataDir, group, screen, { trace = false, natives = {}
   const cfg = stubs ? null : withSponsors(withCareer(withSchedules(withTracks(withRoster(loadConfig(typeof config === "object" ? config : findConfig(dataDir, config)), dataDir), dataDir), dataDir), dataDir), dataDir);
   if (db && !stubs) for (const p of applyConfig(db, cfg ?? {})) logs.push(`config: ${p}`);   // (defaults such as caution laps apply without a configuration too)
   // season settings: the schedule choices are fixed texts ("12 Races" / "24 Races" / "36 Races" = SCHD 0 / 1 / 2);
-  // they show the points races each schedule really has (exhibitions: RACE.ASTY 1 All-Star, 2 Shootout, 4 Open)
-  if (db) vm.textPatch = (group, screen, strings) => { const out = [], live = r => r ?? db;
-    strings.forEach((s, i) => { const m = /^(12|24|36) Races$/.exec(s.text); if (!m) return; const d = live(gameDb?.()), scid = { 12: 0, 24: 1, 36: 2 }[m[1]] + (cfg?.careerSchedules && d.tables.get("GINF")?.rows[0]?.GMOD === 2 ? 4 : 0);
+  // they show the points races each schedule really has (exhibitions: RACE.ASTY 1 All-Star, 2 Shootout, 4 Open).
+  // Apply the console-to-PC text changes even to runs without a database.
+  vm.textPatch = (group, screen, strings) => { const out = [], live = r => r ?? db;
+    strings.forEach((s, i) => {
+      const pcText = s.text.replace(/\bXbox(?: (?:Console|System))?\b/gi, "PC");
+      if (pcText !== s.text) out.push([i, pcText]);
+      if (!db) return;
+      const m = /^(12|24|36) Races$/.exec(s.text); if (!m) return; const d = live(gameDb?.()), scid = { 12: 0, 24: 1, 36: 2 }[m[1]] + (cfg?.careerSchedules && d.tables.get("GINF")?.rows[0]?.GMOD === 2 ? 4 : 0);
       const ex = new Set(d.tables.get("RACE").rows.filter(r => [1, 2, 4].includes(r.ASTY)).map(r => r.RAID));
       const n = d.tables.get("SCHD").rows.filter(r => r.SCID === scid && !ex.has(r.RAID)).length; if (n && String(n) !== m[1]) out.push([i, `${n} Race${n === 1 ? "" : "s"}`]); });
     return out; };
