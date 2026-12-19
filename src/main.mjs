@@ -37,6 +37,7 @@ import { BUTTON } from "./xbox/xinput-hle.mjs";
 import { RaceBot } from "./game/race-bot.mjs";
 import { createRaceHud } from "./game/race-hud.mjs";
 import { createFieldSpread } from "./game/field-spread.mjs";
+import { createRaceRelationshipCheat } from "./game/race-relationship-cheat.mjs";
 import { userRoot } from "./game/nt04-config.mjs";
 import { readTerfEntry } from "./game/terf.mjs";
 import * as fsMod from "node:fs";
@@ -232,7 +233,7 @@ function step0() {
   if (client && g?.pads) sendRumble();
   if (client && hud && frames % 2 === 0) sendRace();   // (line crossings timed to 33 ms; a message goes out every ~450 ms)
   else if (!client && audioParts.length > 4) audioParts.length = 0;
-  if (g?.mem) { hudStartFix(); tyreDiag(); fieldSpread?.tick(); }
+  if (g?.mem) { hudStartFix(); tyreDiag(); fieldSpread?.tick(); raceRelationshipCheat?.tick(); }
 }
 // controller rumble the game set (XInputSetState, kept per pad by xinput-hle.mjs) -> the page's gamepads
 const rumbleSent = ["0,0", "0,0", "0,0", "0,0"];
@@ -305,6 +306,10 @@ if (g) g.onLiveTick = () => { if (!client || !g.dsound) return; audioParts.push(
 const hud = g?.mem && g?.db ? createRaceHud(g) : null;
 // how far apart the AI field races, per track (field-spread.mjs; the launcher's Tracks tab)
 const fieldSpread = g?.mem ? createFieldSpread(g, join(userRoot(dataDir), "roster")) : null;
+const relationshipCheat = process.env.NT04_LUCKY_DAY === "1" ? "lucky"
+  : process.env.NT04_UNLUCKY_DAY === "1" ? "unlucky" : null;
+const raceRelationshipCheat = g?.mem && g?.db && relationshipCheat
+  ? createRaceRelationshipCheat(g, relationshipCheat, () => vm.screens.some(sc => sc.group === 3 && (sc.screen === 10 || sc.screen === 18)), message => console.log(message)) : null;
 // Diagnostics (user report: "Tires Worn" on screen as a race / qualifying starts): when the player's tyre or fuel
 // message state (0x2B7530 / 0x2B7531, HUD 0x70A80) changes, and for the first second of every session, the tyres and
 // fuel go to logs/tyres.log in the project folder (one line each; the file is kept under 1 MB)

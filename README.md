@@ -35,7 +35,9 @@ The launcher's **Help** tab covers everything else: controls, graphics options, 
 - **Tracks:** track packs from glTF models, NASCAR Racing 2003 track conversion, an object library, and a schedule
   editor.
 - **Presets:** separate set-ups and saves you can switch between.
-- **Also:** unlock everything, online races, a live leaderboard, steering wheel support, render scale /
+- **Also:** the **Unlucky Day** cheat (every driver in a race becomes your rival) and **Lucky Day** (every driver
+  becomes your ally), unlock everything, online races,
+  a live leaderboard, steering wheel support, render scale /
   antialiasing / texture filtering, and AI picture upscaling.
 
 ## How it works

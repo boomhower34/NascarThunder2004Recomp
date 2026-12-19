@@ -5,6 +5,7 @@
 // usage: node launcher.mjs [--port 8800] [--data <Data folder>] [--no-open]
 //   Opens http://localhost:8800 in the default browser. From there:
 //     Play      start / stop the game (main.mjs, in its own window); its console output is shown
+//     Cheat     optional in-race relationship cheats (game/race-relationship-cheat.mjs)
 //     Roster    add drivers: name, ratings, car number (or their own number picture), team, portrait, paint, pit sign
 //               and pit box colours (roster-server.mjs, roster-ui.js)
 //     Schedules season and career schedules (schedules-server.mjs, schedules-ui.js)
@@ -67,7 +68,7 @@ const srv = () => { const id = active(); if (!servers.has(id)) { const user = pr
 
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
-  game: { port: 8854, boot: "flow", net: "off", netName: "", netAddress: "", netPort: 27104, netRelay: "", unlockAll: false, fadeScale: 1, collect: false, window: false },
+  game: { port: 8854, boot: "flow", net: "off", netName: "", netAddress: "", netPort: 27104, netRelay: "", unlockAll: false, fadeScale: 1, collect: false, window: false, unluckyDay: false, luckyDay: false },
   upscale: { bundles: ["uis_drpo", "uis_drps"], model: "", pre: "", scale: 2, soften: 0, overwrite: false, tile: 512, fp16: false, device: "" },
   export: { bundles: ["uis_drpo"] },
   preset: { active: "default", defaultName: "Main" },
@@ -145,7 +146,7 @@ function startGame() {
   if (netArgs.length) netArgs.push("--net-port", String(s.netPort | 0 || 27104), ...(s.netName ? ["--net-name", s.netName] : []), ...(s.netRelay ? ["--net-relay", s.netRelay] : []));
   const p = spawn(process.execPath, [join(here, "src/main.mjs"), DATA, "--port", String(port), "--boot", boot, ...netArgs], { cwd: here, windowsHide: false,   // (not hidden: the game's window would be too)
    
-    env: { ...process.env, ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
+    env: { ...process.env, ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), NT04_UNLUCKY_DAY: s.unluckyDay && !s.luckyDay ? "1" : "0", NT04_LUCKY_DAY: s.luckyDay ? "1" : "0", ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
   game = { running: true, port, log, proc: p, ready: false, code: null };
   const g = game, onData = d => { const s = d.toString(); g.log.push(s); if (/game window: OpenGL/.test(s)) g.ready = true; if (/game window: could not open/.test(s)) g.failed = true; };
   p.stdout.on("data", onData); p.stderr.on("data", onData);
@@ -383,7 +384,7 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
 @media (max-width:600px){header,nav,main{padding-left:16px;padding-right:16px}}
 </style></head><body>
 <header><div><h1>NASCAR <b>Thunder</b> 2004</h1><div class="sub">Launcher</div></div><div class="pbar"><label>Preset <select id="psel"></select></label><a href="#" id="pmanage">manage</a></div></header>
-<nav><button data-tab="play" class="on">Play</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
+<nav><button data-tab="play" class="on">Play</button><button data-tab="cheat">Cheat</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
 <main>
 <section id="play" class="on">
   <div class="card"><h2>Game</h2>
@@ -405,6 +406,16 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
     <p class="hint">The game opens in its own window once it has started. Captures (F9 with <code>?capture=1</code>) can be viewed at <a id="greplay" href="#" target="_blank">/replay</a> while the game runs.</p>
     <p class="hint" id="gnodata" style="display:none;color:var(--bad)">The game's files are not set up yet: see <a href="#" id="gtosetup">Setup → Game files</a>.</p>
     <pre class="log" id="glog"></pre></div>
+</section>
+<section id="cheat">
+  <div class="card"><h2>Unlucky Day</h2>
+    <label style="display:flex;align-items:center;gap:8px;color:var(--text)"><input type="checkbox" id="cunlucky"> Make every other driver in the race a rival</label>
+    <p class="hint" id="cunluckyhint">Only affects drivers entered in an active race. Original relationships are restored when the race ends. Start the game after changing this setting.</p>
+  </div>
+  <div class="card"><h2>Lucky Day</h2>
+    <label style="display:flex;align-items:center;gap:8px;color:var(--text)"><input type="checkbox" id="clucky"> Make every other driver in the race an ally</label>
+    <p class="hint" id="cluckyhint">Sets every in-race relationship to maximum ally. Only one relationship cheat can be active at a time.</p>
+  </div>
 </section>
 <section id="roster"></section>
 <section id="tracks"></section>
@@ -526,6 +537,8 @@ async function load() {
   $("uscale").value = String(u.scale); $("usoften").value = u.soften; $("usoftenv").textContent = Number(u.soften).toFixed(1); $("uover").checked = !!u.overwrite;
   $("utile").value = u.tile; $("udevice").value = u.device || ""; $("ufp16").checked = !!u.fp16;
   $("gport").value = st.settings.game.port; $("gboot").value = st.settings.game.boot; $("gfade").value = String(st.settings.game.fadeScale ?? 1); $("gcollect").checked = !!st.settings.game.collect; $("gunlock").checked = !!st.preset.unlockAll; $("gunlockhint").style.display = $("gunlock").checked ? "" : "none";
+  $("clucky").checked = !!st.settings.game.luckyDay;
+  $("cunlucky").checked = !!st.settings.game.unluckyDay && !$("clucky").checked;
   $("gnetrelay").value = st.settings.game.netRelay || ""; $("gnet").value = st.settings.game.net || "off"; $("gnetname").value = st.settings.game.netName || ""; $("gnetaddr").value = st.settings.game.netAddress || ""; $("gnetport").value = st.settings.game.netPort || 27104; netShow();
   $("mdir").textContent = st.modelsDir; $("edir").textContent = st.exports; $("tdir").textContent = st.textures;
   renderOverrides(); renderPython(); renderGameFiles(); renderRecomp(); tick();
@@ -547,6 +560,12 @@ async function tick() {
     const s = await api("/api/status"); st.game = s.game; st.job = s.job;
     const g = s.game, running = g && g.running;
     $("start").disabled = !!running; $("stop").disabled = !running;
+    $("cunlucky").disabled = !!running; $("cunluckyhint").textContent = running
+      ? "Stop the game to change this setting. The cheat only affects drivers entered in an active race, and their original relationships are restored when the race ends."
+      : "Only affects drivers entered in an active race. Original relationships are restored when the race ends. Start the game after changing this setting.";
+    $("clucky").disabled = !!running; $("cluckyhint").textContent = running
+      ? "Stop the game to change this setting. Maximum ally status applies to drivers entered in the active race, then original relationships are restored."
+      : "Sets every in-race relationship to maximum ally. Only one relationship cheat can be active at a time. Start the game after changing this setting.";
     $("gstate").className = "pill " + (running ? (g.ready ? "ok" : "run") : ""); $("gstate").textContent = running ? (g.failed ? "no game window: see the log" : g.ready ? "running" : "starting…") : "stopped"; if (running && g.failed) $("gstate").className = "pill";
     const link = "http://localhost:" + (g ? g.port : $("gport").value); $("gctl").href = link + "/controls"; $("gctl").style.display = running && g.ready ? "" : "none"; $("greplay").href = link + "/replay";
     const gl = await api("/api/log?which=game&since=" + glogNext); appendLog($("glog"), gl.lines); glogNext = gl.next;
@@ -591,6 +610,17 @@ function renderGameFiles() {
 $("gtosetup").onclick = e => { e.preventDefault(); document.querySelector('nav button[data-tab="setup"]').click(); };
 $("isorun").onclick = async () => { try { await api("/api/iso", { path: $("isopath").value, force: $("isoforce").checked }); $("isostate").textContent = "starting…"; } catch (e) { say(e); } };
 $("gunlock").onchange = () => { $("gunlockhint").style.display = $("gunlock").checked ? "" : "none"; };
+async function saveRelationshipCheats() {
+  const game = { unluckyDay: $("cunlucky").checked, luckyDay: $("clucky").checked };
+  try { await api("/api/settings", { game }); Object.assign(st.settings.game, game); }
+  catch (e) {
+    $("cunlucky").checked = !!st.settings.game.unluckyDay;
+    $("clucky").checked = !!st.settings.game.luckyDay;
+    say(e);
+  }
+}
+$("cunlucky").onchange = () => { if ($("cunlucky").checked) $("clucky").checked = false; saveRelationshipCheats(); };
+$("clucky").onchange = () => { if ($("clucky").checked) $("cunlucky").checked = false; saveRelationshipCheats(); };
 $("start").onclick = async () => { try { glogNext = 0; $("glog").textContent = ""; await api("/api/game/start", { port: Number($("gport").value), boot: $("gboot").value, fadeScale: Number($("gfade").value), unlockAll: $("gunlock").checked, collect: $("gcollect").checked, net: $("gnet").value, netName: $("gnetname").value, netAddress: $("gnetaddr").value, netPort: Number($("gnetport").value), netRelay: $("gnetrelay").value }); } catch (e) { say(e); } };
 // online: what to fill in, and while the game runs who is connected
 const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");

@@ -86,6 +86,12 @@ function patchSaveDialogText(mem, log) {
 // (CNST_ID_MAP, set by gamecode from config.addedTracks).
 export const CNST_ID_ROWS = { AICA: 65, ZBIA: 65, AIFW: 80, AITW: 80, AIWS: 80, PTRF: 80, PTSF: 48 };
 
+function readsRelationshipTable(ast) {
+  if (ast.kind === "createCursor") return readsRelationshipTable(ast.select);
+  if (ast.kind !== "select") return false;
+  return [ast.from, ...ast.joins.map(join => join.table)].some(table => table === "APRP" || table === "AIRP");
+}
+
 export class GameCode {
   constructor(mem, { exePath, db, log = () => {}, state = {}, ui = null, dataDir = null, saveDir = null, config = null, flow = false, seed = null }) {
     // front-end car preview: the game flow only (it needs the car object module loaded with the interface's modules,
@@ -1901,6 +1907,7 @@ export class GameCode {
     }
     const ast = info.ast; let res, count = 0, found = true;
     try {
+      if (readsRelationshipTable(ast)) this.onBeforeRelationshipRead?.();
       if (ast.kind === "createCursor") {
         const at = vals[ast.cursorParam]; vals[ast.cursorParam] = null;
         res = this.db.exec(ast, vals, { reversedNames: true });
