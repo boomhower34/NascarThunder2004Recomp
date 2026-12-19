@@ -8,7 +8,9 @@
 //   (DRRS SPOS / EPOS count from 0: 0 = pole / winner)
 //   SHRR  race results     YEAR, RORD, RAID, DRID, SPOS, EPOS, NLAP, NLLD, CPNT (with bonus), EARN, FLAP, TMID, CNUM
 //   SHRS  race summaries   YEAR, RORD, RAID, NLCH, RSCL, RCLP, CPTS, DPTS, FPTS, PPTS
-//   SHSD  season rides     YEAR, DRID, TMID, CNUM, CTYP (the team and number each driver ended the season with)
+//   SHSD  season rides     YEAR, DRID, TMID, CNUM, CTYP (the team and number each driver ended the season with:
+//                          noteRides, as the last race is done and before the off-season, 0xB0260, retires drivers
+//                          and moves them; the results were archived only later, when retirees no longer had a car)
 // historyData(db) puts the kept seasons, the season being played (live tables) and the game's DRST totals together
 // for the Seasons page (game page /history, launcher Career stats tab).
 import { writeFileSync, mkdirSync } from "node:fs";
@@ -39,6 +41,23 @@ function liveYear(db) {
   const y = T(db, "GINF")[0]?.YEAR ?? 0, st = T(db, "DRST");
   return st.some(r => r.YEAR === y && r.RSTR > 0) || !st.some(r => r.YEAR === y - 1 && r.RSTR > 0) ? y : y - 1;
 }
+// each driver's car now: his active one (a player's own car first)
+function ridesNow(db) {
+  const cars = T(db, "CARS"), byDr = new Map(); for (const c of cars) if (c.DRID >= 0 && c.CCRC === 1 && c.CTYP !== 7 && !byDr.has(c.DRID)) byDr.set(c.DRID, c);
+  for (const c of cars) if (c.DRID >= 0 && c.PLID >= 0) byDr.set(c.DRID, c);
+  return byDr;
+}
+// the rides the season ended with (gamecode, before the off-season routine 0xB0260)
+export function noteRides(db) {
+  const g = T(db, "GINF")[0]; if (g?.GMOD !== 2) return 0;
+  const year = liveYear(db); if (!T(db, "DRST").some(r => r.YEAR === year && r.RSTR > 0)) return 0;
+  ensureHistoryTables(db);
+  const byDr = ridesNow(db), D = db.tables.get("SHSD"); D.rows = D.rows.filter(r => r.YEAR !== year);
+  for (const r of T(db, "DRST")) if (r.YEAR === year) { const c = byDr.get(r.DRID); if (c) D.rows.push({ YEAR: year, DRID: r.DRID, TMID: c.TMID, CNUM: c.CNUM, CTYP: c.CTYP }); }
+  if (D.rows.length > D.capacity) D.capacity = Math.min(0xffff, D.rows.length + 512);
+  db.invalidate?.();
+  return D.rows.length;
+}
 // keep the season being played (before the game deletes it); only in a career, only races that ran
 export function archiveSeason(db) {
   const g = T(db, "GINF")[0]; if (g?.GMOD !== 2) return 0;
@@ -46,15 +65,15 @@ export function archiveSeason(db) {
   const year = liveYear(db);
   if (!T(db, "DRST").some(r => r.YEAR === year && r.RSTR > 0)) return 0;   // (results that are not this career's)
   ensureHistoryTables(db);
-  const cars = T(db, "CARS"), byDr = new Map(); for (const c of cars) if (c.DRID >= 0 && c.CCRC === 1 && c.CTYP !== 7 && !byDr.has(c.DRID)) byDr.set(c.DRID, c);
-  for (const c of cars) if (c.DRID >= 0 && c.PLID >= 0) byDr.set(c.DRID, c);
   const R = db.tables.get("SHRR"), S = db.tables.get("SHRS"), D = db.tables.get("SHSD");
-  if (rr.length) { R.rows = R.rows.filter(r => r.YEAR !== year); D.rows = D.rows.filter(r => r.YEAR !== year); }
+  // (the rides noted as the season ended, when there are: by now the off-season has changed the cars)
+  const kept = D.rows.filter(r => r.YEAR === year), byDr = kept.length ? new Map(kept.map(r => [r.DRID, r])) : ridesNow(db);
+  if (rr.length) { R.rows = R.rows.filter(r => r.YEAR !== year); if (!kept.length) D.rows = D.rows.filter(r => r.YEAR !== year); }
   if (rs.length) S.rows = S.rows.filter(r => r.YEAR !== year);
   for (const r of rr) { const c = byDr.get(r.DRID);
     R.rows.push({ YEAR: year, RORD: r.RORD, RAID: r.RAID, DRID: r.DRID, SPOS: r.SPOS, EPOS: r.EPOS, NLAP: r.NLAP, NLLD: r.NLLD, CPNT: (r.CPNT | 0) + (r.BONU | 0), EARN: r.EARN, FLAP: r.FLAP, TMID: c?.TMID ?? 255, CNUM: c?.CNUM ?? 0 }); }
   for (const r of rs) S.rows.push({ YEAR: year, RORD: r.RORD, RAID: r.RAID, NLCH: r.NLCH, RSCL: Math.max(0, r.RSCL), RCLP: Math.max(0, r.RCLP), CPTS: r.CPTS, DPTS: r.DPTS, FPTS: r.FPTS, PPTS: r.PPTS });
-  if (rr.length) for (const r of T(db, "DRST")) if (r.YEAR === year) { const c = byDr.get(r.DRID); if (c) D.rows.push({ YEAR: year, DRID: r.DRID, TMID: c.TMID, CNUM: c.CNUM, CTYP: c.CTYP }); }
+  if (rr.length && !kept.length) for (const r of T(db, "DRST")) if (r.YEAR === year) { const c = byDr.get(r.DRID); if (c) D.rows.push({ YEAR: year, DRID: r.DRID, TMID: c.TMID, CNUM: c.CNUM, CTYP: c.CTYP }); }
   for (const t of [R, S, D]) if (t.rows.length > t.capacity) t.capacity = Math.min(0xffff, t.rows.length + 512);
   db.invalidate?.();
   return rr.length + rs.length;
@@ -75,6 +94,9 @@ export function historyData(db) {
   // when GINF may already be the next year)
   const live = g.YEAR ?? 0, cars = T(db, "CARS"), now = new Map(); for (const c of cars) if (c.DRID >= 0 && c.CCRC === 1 && c.CTYP !== 7 && !now.has(c.DRID)) now.set(c.DRID, c);
   for (const c of cars) if (c.DRID >= 0 && c.PLID >= 0) now.set(c.DRID, c);
+  // a retired driver's parked car (his team folded with him): his team for seasons kept before rides were noted at
+  // the season's end (noteRides), which have no ride for him
+  const parked = new Map(); for (const c of cars) if (c.DRID >= 0 && c.CTYP !== 7 && c.CCRC !== 1 && (!parked.has(c.DRID) || [1, 2].includes(c.CTYP))) parked.set(c.DRID, c);
   // results by year: kept seasons + the live one
   const res = new Map(), sum = new Map(), rides = new Map();
   const put = (m, y, r) => { const a = m.get(y) ?? []; a.push(r); m.set(y, a); };
@@ -83,8 +105,9 @@ export function historyData(db) {
   const liveR = (g.GMOD === 2 || g.GMOD === 1) ? T(db, "DRRS") : [], liveS = (g.GMOD === 2 || g.GMOD === 1) ? T(db, "RSTT") : [];
   for (const r of T(db, "SHRR")) if (r.YEAR !== live || !liveR.length) put(res, r.YEAR, r);
   for (const r of T(db, "SHRS")) if (r.YEAR !== live || !liveS.length) put(sum, r.YEAR, r);
-  for (const r of T(db, "SHSD")) if (r.YEAR !== live || !liveR.length) put(rides, r.YEAR, r);
-  for (const r of liveR) { const c = now.get(r.DRID); put(res, live, { ...r, CPNT: (r.CPNT | 0) + (r.BONU | 0), TMID: c?.TMID ?? 255, CNUM: c?.CNUM ?? 0 }); }
+  for (const r of T(db, "SHSD")) put(rides, r.YEAR, r);   // (the live year's: noted at its end, before the off-season)
+  const liveRide = new Map((rides.get(live) ?? []).map(r => [r.DRID, r]));
+  for (const r of liveR) { const c = liveRide.get(r.DRID) ?? now.get(r.DRID); put(res, live, { ...r, CPNT: (r.CPNT | 0) + (r.BONU | 0), TMID: c?.TMID ?? 255, CNUM: c?.CNUM ?? 0 }); }
   for (const r of liveS) put(sum, live, r);
   // the years: every DRST year this career has races in (a career starts at the year it was made; older DRST rows
   // are the game's real history), with GINF.YEAR as the season being played
@@ -95,7 +118,8 @@ export function historyData(db) {
   const seasons = [...years].sort((a, b) => b - a).map(year => {
     const rows = res.get(year) ?? [], sm = new Map((sum.get(year) ?? []).map(r => [r.RORD, r]));
     const rideOf = new Map((rides.get(year) ?? []).map(r => [r.DRID, r]));
-    const who = (id, r) => ({ drid: id, name: drv.get(id) ?? `driver ${id}`, player: player.has(id), car: r?.CNUM ? String(r.CNUM) : "", team: teams.get(r?.TMID) ?? "" });
+    const who = (id, r) => { const t = r && teams.has(r.TMID) ? r : rideOf.get(id) ?? (year === live ? now.get(id) : null) ?? parked.get(id) ?? r;
+      return { drid: id, name: drv.get(id) ?? `driver ${id}`, player: player.has(id), car: t?.CNUM ? String(t.CNUM) : "", team: teams.get(t?.TMID) ?? "" }; };
     const byRace = new Map(); for (const r of rows) { const a = byRace.get(r.RORD) ?? []; a.push(r); byRace.set(r.RORD, a); }
     const raceList = [...byRace.entries()].sort((a, b) => a[0] - b[0]).map(([rord, rs]) => {
       rs.sort((a, b) => a.EPOS - b.EPOS);
@@ -114,7 +138,7 @@ export function historyData(db) {
     const upcoming = year === live && (g.GMOD === 2 || g.GMOD === 1) ? sched.filter(s => !done.has(s.RORD) && s.RORD >= (g.RORD ?? 0)).map(s => { const r = races.get(s.RAID); return { rord: s.RORD, raid: s.RAID, name: clean(r?.RNAM), track: tracks.get(r?.TRID) ?? "", exhibition: EXHIBITION.has(r?.ASTY) }; }) : [];
     // standings: the game's DRST totals for the year
     const st = T(db, "DRST").filter(r => r.YEAR === year && (r.RSTR > 0 || r.CPNT > 0));
-    const standings = st.map(r => { const ride = rideOf.get(r.DRID) ?? (year === live ? now.get(r.DRID) : null);
+    const standings = st.map(r => { const ride = rideOf.get(r.DRID) ?? (year === live ? now.get(r.DRID) : null) ?? parked.get(r.DRID);
       return { ...who(r.DRID, ride), rank: r.CRNK || null, points: r.CPNT | 0, starts: r.RSTR, wins: r.NWIN, top5: r.TOP5, top10: r.TP10, poles: r.NPOL, lapsLed: r.NLLD | 0,
         avgFinish: r.RSTR ? Math.round(r.TFPS / r.RSTR * 10) / 10 : null, avgStart: r.RSTR ? Math.round(r.TSPS / r.RSTR * 10) / 10 : null, earnings: r.EARN | 0, champion: !!r.CWIN,
         series: ride ? (ride.CTYP === 3 ? "Busch" : [1, 2].includes(ride.CTYP) ? "Cup" : "") : "" }; })

@@ -308,7 +308,7 @@ export class RemoteRenderer extends NullRenderer {
     if (this.recording) {
       const [id, w, h] = this.surfaceInfo(this.d3d.backBuffer), A = this.arena;
       A.room(4); A.w(OP_PRESENT); A.w(id); A.w(w); A.w(h); this.stValid = false;
-      this.send(this.urgentFrame);
+      this.send(this.urgentFrame); this.recStep = this.g.stepNo;
     }
     this.frameNo++; this.frameTex.clear(); this.frameBufs.clear();
     this.presentStep = this.g.stepNo; this.nextRecording();
@@ -317,6 +317,9 @@ export class RemoteRenderer extends NullRenderer {
   // frame (a burst, see nextRecording) is given back if the frame ended without another present and nothing was drawn
   stepBegin() {
     if (this.texRep.queue.length) this.texRep.pump();   // (collected textures written between frames)
+    // 30 fps (half, nextRecording): the step after the one that was skipped is recorded again (with a credit)
+    if (this.halfWait && (!this.half || this.g.stepNo - (this.recStep ?? -9) >= 2)) { this.halfWait = false;
+      if (this.sink && !this.recording) { if (this.credits > 0) { this.recording = true; this.credits--; } else this.diag.noCredit++; } }
     if (!this.urgentFrame || this.arena.nw > 0 || this.res.length) return;
     this.urgentFrame = false;
     if (this.credits > 0) this.credits--; else { this.recording = false; if (this.sink) this.diag.noCredit++; }
@@ -325,6 +328,10 @@ export class RemoteRenderer extends NullRenderer {
   nextRecording() {
     this.urgentFrame = false;
     if (!this.sink) { this.recording = false; return; }
+    // 30 fps (the page's Graphics setting, main.mjs "fps"): the game still runs at 60, but a frame is recorded and
+    // sent only if the last one recorded is two steps back (a screen the game itself draws at 30 keeps every frame)
+    if (this.half && !this.urgent() && this.g.stepNo + 1 - (this.recStep ?? -9) < 2) { this.recording = false; this.halfWait = true; return; }
+    this.halfWait = false;
     if (this.credits > 0) { this.recording = true; this.credits--; }
     // a long frame, or another present coming in the frame that just presented: the loading screen's fade-in is 63
     // presents in a row, all inside one frame and, on a fast computer, all within its first 33 ms (only the first,
@@ -343,7 +350,7 @@ export class RemoteRenderer extends NullRenderer {
     // fit43: the race loading screen is up ([0x2F3052], set by its tip-screen set-up 0x72F30 / 0x73210, cleared when
     // its exit 0x73660 is done): its 2D picture is shown 4:3 by the page rather than stretched
     const fit43 = this.m.r8(0x2f3052) ? 1 : 0;
-    const frame = { epoch: this.epoch, frame: this.frameNo, res: this.res, psDefs: this.pendingPs, words: A.take(), nw: A.nw, chunks: A.chunks.map(c => c.buffer), hold, fit43 };
+    const frame = { epoch: this.epoch, frame: this.frameNo, step: this.g.stepNo ?? undefined, res: this.res, psDefs: this.pendingPs, words: A.take(), nw: A.nw, chunks: A.chunks.map(c => c.buffer), hold, fit43 };
     this.pendingPs = [];
     if (this.worker) { this.inFlight = (this.inFlight ?? 0) + 1; this.worker.postMessage(frame, [frame.words, ...frame.chunks]); this.newFrame(); if (hold) this.drain(); }
     else { this.sink?.(this.packer.pack(frame)); A.reset(); this.res = []; this.stValid = false; this.pool?.words.push(frame.words); }   // packed into a new message: the arena is free again
@@ -904,7 +911,7 @@ export class FramePacker {
     // again in the page): ~6-8 ms per race frame on the server.
     const table = []; let off = 0;
     for (const b of blobs) { off = (off + 3) & ~3; table.push([off, b.byteLength]); off += b.byteLength; }
-    const json = Buffer.from(JSON.stringify({ frame: frame.frame, res, blobs: table, hold: frame.hold || undefined, fit43: frame.fit43 || undefined }));
+    const json = Buffer.from(JSON.stringify({ step: frame.step, hold: frame.hold || undefined, fit43: frame.fit43 || undefined, frame: frame.frame, res, blobs: table }));
     const wOff = (8 + json.length + 3) & ~3, bOff = wOff + 4 + words.byteLength, out = Buffer.alloc(bOff + off);
     out.writeUInt32LE(0x324c4749, 0); out.writeUInt32LE(json.length, 4); json.copy(out, 8);
     out.writeUInt32LE(words.length, wOff); out.set(new Uint8Array(words.buffer, words.byteOffset, words.byteLength), wOff + 4);

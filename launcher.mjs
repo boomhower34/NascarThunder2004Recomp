@@ -35,13 +35,17 @@ import { createCareer } from "./src/launcher/career-server.mjs";
 import { createSponsors } from "./src/launcher/sponsors-server.mjs";
 import { achievementList } from "./src/game/achievements.mjs";
 import { createMusic } from "./src/launcher/music-server.mjs";
-import { findClang, findNativeTools, nativeName } from "./src/cpu/recomp.mjs";
+import { findTools, buildKind, nativeName } from "./src/cpu/recomp.mjs";
 import { openAppWindow, localUrl } from "./src/launcher/app-window.mjs";
 import { createHash } from "node:crypto";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const PORT = Number(opt("--port", 8800));
+// Picture upscaling (Textures and Overrides tabs, the Python card, "Collect the game's 3D textures"): hidden for now,
+// so a new player sees only what the game needs. NT04_UPSCALING=1 shows it again; the game still uses any pictures
+// already in textures/.
+const UPSCALING = process.env.NT04_UPSCALING === "1";
 const DATA = resolve(opt("--data", join(here, "Data"))), TEXTURES = join(here, "textures"), MODELS = join(here, "models"), EXPORTS = join(here, "exports");
 const SETTINGS = join(here, "launcher-settings.json");
 const music = createMusic({ here });
@@ -71,7 +75,7 @@ const srv = () => { const id = active(); if (!servers.has(id)) { const user = pr
 
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
-  game: { port: 8854, boot: "flow", net: "off", netName: "", netAddress: "", netPort: 27104, netRelay: "", unlockAll: false, fadeScale: 1, collect: false, window: false, unluckyDay: false, luckyDay: false },
+  game: { port: 8854, boot: "flow", net: "off", netName: "", netAddress: "", netPort: 27104, netRelay: "", unlockAll: false, fadeScale: 1, pitVary: 0, pitBad: 0, collect: false, window: false, unluckyDay: false, luckyDay: false },
   upscale: { bundles: ["uis_drpo", "uis_drps"], model: "", pre: "", scale: 2, soften: 0, overwrite: false, tile: 512, fp16: false, device: "" },
   export: { bundles: ["uis_drpo"] },
   preset: { active: "default", defaultName: "Main" },
@@ -117,7 +121,7 @@ function runJob(kind, exe, args, total) {
   return j;
 }
 
-// recomp.wasm: there, and built for this default.exe? (recomp.json "image" = the first 16 hex digits of the exe's
+// recomp.wasm (and below the native build): there, and built for this default.exe? (recomp.json "image" = the first 16 hex digits of the exe's
 // SHA-256, as wasm-jit.mjs checks it). Kept until a file changes (the status is polled every 0.8 s).
 let recompCache = null;
 function recompStatus() {
@@ -131,14 +135,71 @@ function recompStatus() {
     }
     recompCache = { key, exe: !!mt(exe), state };
   }
-  const c = findClang(), nt = findNativeTools();
-  // the native build (recomp.mjs --native): the same code compiled for this processor, ~15% less game time
+  // the native build (recomp.mjs --native): the same code compiled for this processor, the one "Build game code" makes
+  // on x86-64; elsewhere (Apple processors) recomp.wasm is the build
   const np = join(here, nativeName()), nj = join(here, "recomp-native.json"); let native = "missing";
-  if (process.arch !== "x64") native = "unsupported";
+  if (buildKind() !== "native") native = "unsupported";
   else if (existsSync(np) && existsSync(nj)) { const head = readFileSync(nj, { encoding: "latin1" }).slice(0, 300), im = /"image":"([0-9a-f]+)"/.exec(head)?.[1];
     native = existsSync(join(here, "default.exe")) && im === createHash("sha256").update(readFileSync(join(here, "default.exe"))).digest("hex").slice(0, 16) ? "ready" : "other"; }
-  return { exe: recompCache.exe, state: recompCache.state, compiler: c.ok ? { ok: true, clang: c.clang, version: c.version } : { ok: false, why: c.why },
-    native, nativeTools: nt.ok ? { ok: true, clang: nt.clang, version: nt.version } : { ok: false, why: nt.why } };
+  const t = findTools(), kind = buildKind();
+  return { exe: recompCache.exe, kind, state: kind === "native" ? native : recompCache.state, wasm: recompCache.state, native,
+    compiler: t.ok ? { ok: true, clang: t.clang, version: t.version } : { ok: false, why: t.why } };
+}
+
+// ---------------------------------------------------------------- one-button setup
+// "Set up the game": the game's files from the disc image (skipped when they are there), then the game code (skipped
+// when it is built for this default.exe), one job after the other. setup.step: "extract" | "build" while running.
+let setup = { step: null, error: null, done: false };
+const filesOk = () => existsSync(DATA) && existsSync(join(dirname(DATA), "default.xbe")) && existsSync(join(here, "default.exe"));
+function setupState() {
+  const r = recompStatus();
+  return { step: setup.step, error: setup.error, done: setup.done, files: filesOk(), code: r.state === "ready", compiler: r.compiler };
+}
+function setupBuild() {
+  recompCache = null; const r = recompStatus();
+  if (r.state === "ready") { setup = { step: null, error: null, done: true }; return; }
+  if (!r.compiler.ok) { setup = { step: null, error: `the game code could not be built: ${r.compiler.why}`, done: false }; return; }
+  setup.step = "build";
+  const j = runJob("recomp", process.execPath, [join(here, "src/cpu/recomp.mjs"), "--calls", "369", "--executed", "--all", ...(r.kind === "native" ? ["--native"] : [])], 0);
+  j.proc.on("close", code => { recompCache = null; setup = code === 0 && recompStatus().state === "ready" ? { step: null, error: null, done: true }
+    : { step: null, error: j.cancelled ? "stopped" : `building the game code failed (exit code ${code}): Details below says why`, done: false }; });
+}
+function setupStart(isoPath) {
+  if (game?.running) throw new Error("stop the game first");
+  if (job?.running) throw new Error("something is already running: wait for it to finish");
+  setup = { step: null, error: null, done: false };
+  if (filesOk()) return setupBuild();
+  const iso = String(isoPath ?? "").trim().replace(/^["']|["']$/g, "");
+  if (!iso) throw new Error("first choose your disc image (the .iso file of NASCAR Thunder 2004)");
+  if (!existsSync(iso) || !statSync(iso).isFile()) throw new Error(`there is no file at ${iso}`);
+  if (basename(DATA).toLowerCase() !== "data") throw new Error(`the launcher's game folder (${DATA}) is not named Data: extract with xiso.mjs by hand`);
+  settings.setup = { iso }; saveSettings();
+  setup.step = "extract";
+  const j = runJob("extract", process.execPath, [join(here, "src/setup/xiso.mjs"), "extract", iso, dirname(DATA)], 100);
+  j.proc.on("close", code => { if (code === 0 && filesOk()) { try { setupBuild(); } catch (e) { setup = { step: null, error: e.message, done: false }; } }
+    else setup = { step: null, error: j.cancelled ? "stopped" : `copying the game files failed (exit code ${code}): Details below says why. Is it a disc image of NASCAR Thunder 2004?`, done: false }; });
+}
+// a file dialog of the system for the disc image (Windows: PowerShell's; macOS: AppleScript's; Linux: zenity or
+// kdialog). null when cancelled; throws when there is no dialog to show (the path can still be pasted).
+function pickIso() {
+  const win = process.platform === "win32", mac = process.platform === "darwin";
+  const tries = win ? [["powershell.exe", ["-NoProfile", "-STA", "-NonInteractive", "-Command",
+      "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; " +
+      "$d.Title='Choose your NASCAR Thunder 2004 disc image'; $d.Filter='Disc images (*.iso;*.xiso)|*.iso;*.xiso|All files (*.*)|*.*'; " +
+      "$f=New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; if($d.ShowDialog($f) -eq 'OK'){[Console]::Out.Write($d.FileName)}"]]]
+    : mac ? [["osascript", ["-e", 'POSIX path of (choose file with prompt "Choose your NASCAR Thunder 2004 disc image")']]]
+    : [["zenity", ["--file-selection", "--title=Choose your NASCAR Thunder 2004 disc image", "--file-filter=Disc images | *.iso *.xiso *.ISO", "--file-filter=All files | *"]],
+       ["kdialog", ["--getopenfilename", os.homedir(), "*.iso *.xiso|Disc images"]]];
+  return new Promise((ok, fail) => {
+    const next = i => {
+      if (i >= tries.length) return fail(new Error("no file dialog could be opened here: paste the path of the disc image instead"));
+      const [cmd, args] = tries[i]; let out = "", started = true;
+      const p = spawn(cmd, args, { windowsHide: false });
+      p.stdout.on("data", d => out += d); p.on("error", () => { started = false; next(i + 1); });
+      p.on("close", () => { if (started) ok(out.trim() || null); });
+    };
+    next(0);
+  });
 }
 
 let game = null;
@@ -148,7 +209,7 @@ function startGame() {
   const s = settings.game, netArgs = s.net === "host" ? ["--net-host"] : s.net === "join" && s.netAddress ? ["--net-join", s.netAddress] : [];
   if (netArgs.length) netArgs.push("--net-port", String(s.netPort | 0 || 27104), ...(s.netName ? ["--net-name", s.netName] : []), ...(s.netRelay ? ["--net-relay", s.netRelay] : []));
   const p = spawn(process.execPath, [join(here, "src/main.mjs"), DATA, "--port", String(port), "--boot", boot, ...netArgs], { cwd: here, windowsHide: false, stdio: ["pipe", "pipe", "pipe", "ipc"],   // (not hidden: the game's window would be too)
-    env: { ...process.env, NT04_MUSIC_DIR: join(here, "music"), ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), NT04_UNLUCKY_DAY: s.unluckyDay && !s.luckyDay ? "1" : "0", NT04_LUCKY_DAY: s.luckyDay ? "1" : "0", ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
+    env: { ...process.env, NT04_MUSIC_DIR: join(here, "music"), ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), NT04_UNLUCKY_DAY: s.unluckyDay && !s.luckyDay ? "1" : "0", NT04_LUCKY_DAY: s.luckyDay ? "1" : "0", ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(+s.pitVary > 0 ? { NT04_PIT_VARY: String(s.pitVary) } : {}), ...(+s.pitBad > 0 ? { NT04_PIT_BAD: String(s.pitBad) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
   game = { running: true, port, log, proc: p, ready: false, code: null };
   const g = game, onData = d => { const s = d.toString(); g.log.push(s); if (/game window: OpenGL/.test(s)) g.ready = true; if (/game window: could not open/.test(s)) g.failed = true; };
   p.stdout.on("data", onData); p.stderr.on("data", onData);
@@ -226,11 +287,11 @@ const logView = (log, since) => { const from = Math.max(0, (since | 0) - log.bas
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost"), p = url.pathname;
   try {
-    if (req.method === "GET" && p === "/") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(PAGE); }
+    if (req.method === "GET" && p === "/") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(UPSCALING ? PAGE : PAGE.replace("</head>", "<style>.upscaling{display:none!important}</style></head>")); }
     if (req.method === "GET" && p === "/api/status") return json(res, 200, {
       preset: (() => { const m = presetMeta(active()); return { active: active(), name: m?.name, unlockAll: !!m?.unlockAll }; })(),
       settings, python: python && { version: python.version, cmd: python.cmd.join(" "), packages: python.packages },
-      bundles: bundles(), models: models(), recomp: recompStatus(), dataFound: existsSync(DATA), xbeFound: existsSync(join(dirname(DATA), "default.xbe")), dataDir: DATA, textures: TEXTURES, exports: EXPORTS, modelsDir: MODELS,
+      upscaling: UPSCALING, setup: setupState(), bundles: bundles(), models: models(), recomp: recompStatus(), dataFound: existsSync(DATA), xbeFound: existsSync(join(dirname(DATA), "default.xbe")), dataDir: DATA, textures: TEXTURES, exports: EXPORTS, modelsDir: MODELS,
       game: game && { running: game.running, ready: game.ready, failed: !!game.failed, port: game.port, code: game.code },
       job: job && { id: job.id, kind: job.kind, running: job.running, code: job.code, done: job.done, step: job.step, total: job.total, started: job.started },
     });
@@ -278,6 +339,8 @@ const server = http.createServer(async (req, res) => {
       if (b.port) { const n = Number(b.port); if (!(n >= 1024 && n < 65536)) throw new Error("port must be 1024-65535"); settings.game.port = n; }
       if (["flow", "menu", "title"].includes(b.boot)) settings.game.boot = b.boot;
       if ([1, 1.5, 2, 3, 4].includes(+b.fadeScale)) settings.game.fadeScale = +b.fadeScale;
+      if ([0, 2, 4, 8].includes(+b.pitVary)) settings.game.pitVary = +b.pitVary;
+      if ([0, 2, 5, 10, 20].includes(+b.pitBad)) settings.game.pitBad = +b.pitBad;
       if (typeof b.collect === "boolean") settings.game.collect = b.collect;
       // (tex-replace.mjs: every 3D texture the game uploads, once, to exports/game)   // (track detail fade distances: gamecode withFadeScale)
       if (typeof b.unlockAll === "boolean") writeMeta(active(), { ...presetMeta(active()), unlockAll: b.unlockAll });   // (each preset its own)
@@ -323,13 +386,12 @@ for k, b in enumerate(bl):
       const pk = b.ai ? ["numpy", "pillow", "spandrel"] : ["numpy", "pillow"];
       const j = runJob("install", python.cmd[0], [...python.cmd.slice(1), "-m", "pip", "install", "--upgrade", ...pk], 0);
       j.proc.on("close", () => findPython()); return json(res, 200, { id: j.id }); }
-    if (req.method === "POST" && p === "/api/recomp") {   // build recomp.wasm for this default.exe (recomp.mjs, clang)
+    if (req.method === "POST" && p === "/api/recomp") {   // build the game code for this default.exe (recomp.mjs, clang)
       if (game?.running) throw new Error("stop the game first"); const b = await body(req);
-      if (b.check) { recompCache = null; findClang({ fresh: true }); findNativeTools({ fresh: true }); return json(res, 200, recompStatus()); }
+      if (b.check) { recompCache = null; findTools({ fresh: true }); return json(res, 200, recompStatus()); }
       const r = recompStatus(); if (!r.exe) throw new Error("default.exe is missing: set up the game files first (Setup -> Game files)");
-      if (b.native) { if (!r.nativeTools.ok) throw new Error(r.nativeTools.why); }
-      else if (!r.compiler.ok) throw new Error(r.compiler.why);
-      const j = runJob("recomp", process.execPath, [join(here, "src/cpu/recomp.mjs"), "--calls", "369", "--executed", "--all", ...(b.native ? ["--native"] : [])], 0);
+      if (!r.compiler.ok) throw new Error(r.compiler.why);
+      const j = runJob("recomp", process.execPath, [join(here, "src/cpu/recomp.mjs"), "--calls", "369", "--executed", "--all", ...(r.kind === "native" ? ["--native"] : [])], 0);
       j.proc.on("close", () => { recompCache = null; }); return json(res, 200, { id: j.id }); }
     if (req.method === "POST" && p === "/api/iso") {   // the game's files from the user's disc image (xiso.mjs)
       if (game?.running) throw new Error("stop the game first"); const b = await body(req);
@@ -338,7 +400,9 @@ for k, b in enumerate(bl):
       if (basename(DATA).toLowerCase() !== "data") throw new Error(`the launcher's game folder (${DATA}) is not named Data: extract with xiso.mjs by hand`);
       const j = runJob("extract", process.execPath, [join(here, "src/setup/xiso.mjs"), "extract", iso, dirname(DATA), ...(b.force ? ["--force"] : [])], 100);
       return json(res, 200, { id: j.id }); }
-    if (req.method === "POST" && p === "/api/cancel") { if (job?.running) job.proc.kill(); return json(res, 200, { ok: true }); }
+    if (req.method === "POST" && p === "/api/cancel") { if (job?.running) { job.cancelled = true; job.proc.kill(); } return json(res, 200, { ok: true }); }
+    if (req.method === "POST" && p === "/api/setup") { const b = await body(req); setupStart(b.path); return json(res, 200, setupState()); }
+    if (req.method === "POST" && p === "/api/pickiso") { const f = await pickIso(); return json(res, 200, { path: f }); }
     if (req.method === "POST" && p === "/api/clear") { const b = await body(req);
       if (!isSet(b.bundle ?? "")) throw new Error("bad picture set name");
       const d = join(TEXTURES, b.bundle); let n = 0;
@@ -372,7 +436,7 @@ for k, b in enumerate(bl):
     if (req.method === "GET" && p === "/silly-season.json") { const dir = active() === "default" ? join(dirname(DATA), "save") : join(presetDir(active()), "save");
       let a = []; try { a = JSON.parse(readFileSync(join(dir, "silly-season.json"), "utf8")); } catch {}
       return json(res, 200, Array.isArray(a) ? a : []); }
-    if (req.method === "GET" && p === "/help.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/launcher/help-ui.js"))); }
+    if (req.method === "GET" && p === "/help.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); return res.end(`window.NT04_UPSCALING = ${UPSCALING};\n` + readFileSync(join(here, "src/launcher/help-ui.js"), "utf8")); }
     if (req.method === "GET" && p === "/tracks.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/launcher/tracks-ui.js"))); }
     if (req.method === "GET" && p === "/music.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/launcher/music-ui.js"))); }
     if (req.method === "GET" && p === "/music-encode.mjs") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/launcher/music-encode.mjs"))); }
@@ -414,34 +478,60 @@ pre.log{background:#07090c;border:1px solid var(--line);border-radius:8px;paddin
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 14px;margin-top:8px}
 .grid label{display:flex;gap:8px;align-items:center;color:var(--text);font-size:13px;padding:3px 0}
 .grid small{color:var(--dim)}.hint{color:var(--dim);font-size:12.5px;margin:6px 0 0}
+.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px 20px;align-items:start}
+.opt{display:flex;flex-direction:column;gap:5px}.opt>span{color:var(--text);font-size:13px}.opt small{color:var(--dim);font-size:12px;line-height:1.35}
+.opt input:not([type=checkbox]),.opt select{width:100%;box-sizing:border-box}.opt.chk{padding-top:4px}.opt.chk>span{display:flex;gap:8px;align-items:center}
+h3.sub{margin:18px 0 10px;font-size:11.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}.card>h3.sub:first-of-type{margin-top:0}
 .bar{height:6px;background:#0b0e13;border-radius:4px;overflow:hidden;margin-top:10px}.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--dim);font-weight:500}
 a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
 @media (max-width:600px){header,nav,main{padding-left:16px;padding-right:16px}}
 </style></head><body>
 <header><div><h1>NASCAR <b>Thunder</b> 2004</h1><div class="sub">Launcher</div></div><div class="pbar"><label>Preset <select id="psel"></select></label><a href="#" id="pmanage">manage</a></div></header>
-<nav><button data-tab="play" class="on">Play</button><button data-tab="achievements">Achievements</button><button data-tab="music">Music</button><button data-tab="cheat">Cheat</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
+<nav><button data-tab="play" class="on">Play</button><button data-tab="achievements">Achievements</button><button data-tab="music">Music</button><button data-tab="cheat">Cheat</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex" class="upscaling">Textures</button><button data-tab="ovr" class="upscaling">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
 <main>
 <section id="play" class="on">
-  <div class="card"><h2>Game</h2>
+  <div class="card"><h2>Play</h2>
     <div class="row"><button class="btn primary big" id="start">Start game</button><button class="btn" id="stop" disabled>Stop</button>
       <span id="gstate" class="pill">stopped</span><a id="gctl" href="#" target="_blank" style="display:none">Controls &amp; graphics</a></div>
-    <div class="row" style="margin-top:12px"><label>Port <input type="number" id="gport" min="1024" max="65535"></label>
-      <label>Start at <select id="gboot"><option value="flow">Intro (normal)</option><option value="title">Title screen (skips the intro movies)</option><option value="menu">Main menu (skips the intro and title)</option></select></label>
-      <label title="How far away the catch fence and other fading track details are drawn (the game fades them out ahead of you)">Catch fence distance <select id="gfade"><option value="1">1x (the game's)</option><option value="1.5">1.5x</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
-      <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="gunlock"> Unlock everything</label>
-      <label style="flex-direction:row;align-items:center;gap:8px" title="Saves every car, track, crew and sky texture the game shows (once) to exports/game, so the Textures tab can upscale them. Play a race at each track you want, then turn it off."><input type="checkbox" id="gcollect"> Collect the game's 3D textures (for upscaling)</label></div>
-    <p class="hint" id="gunlockhint" style="display:none;margin:6px 0 0">Every Thunder Plate goes to all four profiles when the game starts: all cars and drivers, the locked races and tracks (night, infield, fantasy, All-Star, Shootout), Create-A-Car templates and paints, every sponsor level and the extras. A profile saved while this is on keeps them after you turn it off.</p>
-    <div class="row" style="margin-top:12px"><label>Online <select id="gnet"><option value="off">Off (single player)</option><option value="host">Host a race</option><option value="join">Join a race</option></select></label>
-      <label>Your name <input id="gnetname" maxlength="24" placeholder="Player"></label>
-      <label class="neton">Relay server <input id="gnetrelay" placeholder="none: direct connection"></label>
-      <label class="netjoin">Host address or race <input id="gnetaddr" placeholder="192.168.1.20"></label>
-      <label>Online port <input type="number" id="gnetport" min="1024" max="65535"></label></div>
+    <p class="hint" id="gnodata" style="display:none;color:var(--bad)">The game isn't set up yet: go to the <a href="#" id="gtosetup">Setup tab</a> and press "Set up the game".</p>
+    <p class="hint">The game opens in a window of its own. The settings below are used each time you press Start game.</p>
+    <details style="margin-top:10px"><summary style="cursor:pointer;color:var(--dim);font-size:13px">Game messages</summary><pre class="log" id="glog"></pre></details></div>
+  <div class="card"><h2>Game options</h2>
+    <h3 class="sub">Starting the game</h3>
+    <div class="opts">
+      <label class="opt"><span>Start at</span><select id="gboot"><option value="flow">Intro (normal)</option><option value="title">Title screen (skips the intro movies)</option><option value="menu">Main menu (skips the intro and title)</option></select></label>
+      <label class="opt chk"><span><input type="checkbox" id="gunlock"> Unlock everything</span><small>Every Thunder Plate, for this preset's profiles.</small></label>
+    </div>
+    <p class="hint" id="gunlockhint" style="display:none">Every Thunder Plate goes to all four profiles when the game starts: all cars and drivers, the locked races and tracks (night, infield, fantasy, All-Star, Shootout), Create-A-Car templates and paints, every sponsor level and the extras. A profile saved while this is on keeps them after you turn it off.</p>
+    <h3 class="sub">On track</h3>
+    <div class="opts">
+      <label class="opt"><span>Catch fence distance</span><select id="gfade"><option value="1">1x (the game's)</option><option value="1.5">1.5x</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select><small>How far away the catch fence and other fading track details are drawn.</small></label>
+    </div>
+    <h3 class="sub">AI pit stops</h3>
+    <div class="opts">
+      <label class="opt"><span>Pit stop times</span><select id="gpitvary"><option value="0">all the same (the game's)</option><option value="2">vary a little (+0-2 s)</option><option value="4">vary (+0-4 s)</option><option value="8">vary a lot (+0-8 s)</option></select><small>Adds a random few seconds to each AI stop.</small></label>
+      <label class="opt"><span>Bad pit stops</span><select id="gpitbad"><option value="0">never</option><option value="2">2 % of stops</option><option value="5">5 % of stops</option><option value="10">10 % of stops</option><option value="20">20 % of stops</option></select><small>A fumbled tyre or stuck lug nut: 5-12 s more in the stall.</small></label>
+    </div>
+    <div class="upscaling"><h3 class="sub">Pictures</h3>
+    <div class="opts">
+      <label class="opt chk"><span><input type="checkbox" id="gcollect"> Collect the game's 3D textures</span><small>Saves every car, track, crew and sky texture the game shows to exports/game, for the Textures tab. Play a race at each track you want, then turn it off.</small></label>
+    </div></div></div>
+  <div class="card"><h2>Online</h2>
+    <div class="opts">
+      <label class="opt"><span>Online</span><select id="gnet"><option value="off">Off (single player)</option><option value="host">Host a race</option><option value="join">Join a race</option></select></label>
+      <label class="opt"><span>Your name</span><input id="gnetname" maxlength="24" placeholder="Player"></label>
+      <label class="opt neton"><span>Relay server</span><input id="gnetrelay" placeholder="none: direct connection"></label>
+      <label class="opt netjoin"><span>Host address or race</span><input id="gnetaddr" placeholder="192.168.1.20"></label>
+      <label class="opt"><span>Online port</span><input type="number" id="gnetport" min="1024" max="65535"></label>
+    </div>
     <div id="gnetraces" class="hint"></div>
-    <div id="gnetinfo" class="hint"></div>
-    <p class="hint">The game opens in its own window once it has started. Captures (F9 with <code>?capture=1</code>) can be viewed at <a id="greplay" href="#" target="_blank">/replay</a> while the game runs.</p>
-    <p class="hint" id="gnodata" style="display:none;color:var(--bad)">The game's files are not set up yet: see <a href="#" id="gtosetup">Setup → Game files</a>.</p>
-    <pre class="log" id="glog"></pre></div>
+    <div id="gnetinfo" class="hint"></div></div>
+  <details class="card" style="padding:12px 18px"><summary style="cursor:pointer;color:var(--dim);font-size:13px">Advanced</summary>
+    <div class="opts" style="margin-top:12px">
+      <label class="opt"><span>Port</span><input type="number" id="gport" min="1024" max="65535"><small>The local port the launcher and the game talk on. Change it only if another program uses it.</small></label>
+    </div>
+    <p class="hint">Captures (F9 with <code>?capture=1</code>) can be viewed at <a id="greplay" href="#" target="_blank">/replay</a> while the game runs.</p></details>
 </section>
 <section id="achievements">
   <div class="card"><div class="row"><h2>Achievements</h2><button class="btn" id="achRefresh">Refresh</button></div>
@@ -525,6 +615,15 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
 </section>
 <section id="help"></section>
 <section id="setup">
+  <div class="card"><h2>Set up the game</h2>
+    <p class="hint" style="margin-top:0">You need a disc image (<code>.iso</code>) of your own NASCAR Thunder 2004 for the original Xbox. Choose it, then press the button: the launcher copies the game's files out of it (about 3.2 GB) and then builds the game for your computer. It takes about 15–25 minutes in all, once. Leave the launcher open until it says it's done.</p>
+    <div id="sulist" style="margin:8px 0"></div>
+    <div class="row" id="suisorow" style="margin-top:6px"><input id="supath" placeholder="Your disc image: press Choose…" style="flex:1;min-width:280px"><button class="btn" id="supick">Choose…</button></div>
+    <div class="row" style="margin-top:12px"><button class="btn primary big" id="surun">Set up the game</button><button class="btn danger" id="sucancel" style="display:none">Stop</button><span id="sustate" class="hint"></span></div>
+    <div class="bar"><i id="subar"></i></div>
+    <p id="sudone" style="display:none;margin:10px 0 0"><b>All set.</b> Go to the <a href="#" id="sutoplay">Play tab</a> and press Start game.</p>
+    <details style="margin-top:8px"><summary style="cursor:pointer;color:var(--dim)">Details</summary><pre class="log" id="sulog" style="height:180px"></pre></details></div>
+  <details style="margin:4px 0 14px"><summary style="cursor:pointer;color:var(--dim)">Each step on its own (advanced)</summary>
   <div class="card"><h2>Game files</h2><div id="isoinfo"></div>
     <p class="hint">The launcher needs the game's files from your own copy of NASCAR Thunder 2004: <code>default.xbe</code> and the <code>Data</code> folder. Take them straight out of a disc image of your game (an <code>.iso</code> / <code>.xiso</code>: XDVDFS images and full Redump images both work). In Windows, Shift + right-click the image and choose "Copy as path", then paste it here.</p>
     <div class="row" style="margin-top:10px"><input id="isopath" placeholder="C:\Games\NASCAR Thunder 2004 (USA).iso" style="flex:1;min-width:280px">
@@ -532,11 +631,11 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
       <button class="btn primary" id="isorun">Extract</button><span id="isostate" class="pill">idle</span></div>
     <div class="bar"><i id="isobar"></i></div><pre class="log" id="isolog" style="height:140px"></pre></div>
   <div class="card"><h2>Game code</h2><div id="rcinfo"></div>
-    <p class="hint">The game's own code, recompiled for your computer from <code>default.exe</code> (<code>recomp.wasm</code>). Without it the game still runs, but the first races stutter (pauses of up to a second while it warms up a cache) and after that the game code takes about twice the processor time. The download includes the compiler this needs (clang, in <code>tools/llvm</code>). If it is missing or blocked, install LLVM yourself (on Windows the <code>LLVM-…-win64.exe</code> installer from <a href="https://github.com/llvm/llvm-project/releases" target="_blank">the LLVM releases</a>), then press "Check again". It takes about 5–10 minutes and uses every processor core.</p>
-    <div class="row" style="margin-top:10px"><button class="btn primary" id="rcrun">Build game code</button><button class="btn" id="rcnative">Build the native version</button><button class="btn" id="rccheck">Check again</button><span id="rcstate" class="pill">idle</span></div>
-    <p class="hint" id="rcnativeinfo"></p>
+    <p class="hint">The game's own code, recompiled for your computer's processor from <code>default.exe</code>. Without it the game still runs, but the first races stutter (pauses of up to a second while it warms up a cache) and after that the game code takes several times the processor time. The compiler this needs (clang and lld, from LLVM) comes with the download in <code>tools/llvm</code>: nothing to install. It takes about 10–20 minutes and uses every processor core.</p>
+    <div class="row" style="margin-top:10px"><button class="btn primary" id="rcrun">Build game code</button><button class="btn" id="rccheck">Check again</button><span id="rcstate" class="pill">idle</span></div>
     <div class="bar"><i id="rcbar"></i></div><pre class="log" id="rclog" style="height:140px"></pre></div>
-  <div class="card"><h2>Python</h2><div id="pyinfo"></div>
+  </details>
+  <div class="card upscaling"><h2>Python</h2><div id="pyinfo"></div>
     <div class="row" style="margin-top:12px"><button class="btn" id="inst">Install basics (numpy, pillow)</button><button class="btn" id="instai">Install AI loader (spandrel)</button><button class="btn" id="recheck">Check again</button></div>
     <p class="hint">AI upscaling also needs PyTorch. For an NVIDIA graphics card install the CUDA build from <a href="https://pytorch.org/get-started/locally/" target="_blank">pytorch.org</a> (pick pip, your Python and CUDA), then press "Check again". Without it the models run on the CPU, slowly.</p></div>
 </section>
@@ -605,13 +704,33 @@ async function load() {
   fillSelect($("umodel"), st.models, u.model, "none: smooth resize"); fillSelect($("upre"), st.models, u.pre, "none");
   $("uscale").value = String(u.scale); $("usoften").value = u.soften; $("usoftenv").textContent = Number(u.soften).toFixed(1); $("uover").checked = !!u.overwrite;
   $("utile").value = u.tile; $("udevice").value = u.device || ""; $("ufp16").checked = !!u.fp16;
-  $("gport").value = st.settings.game.port; $("gboot").value = st.settings.game.boot; $("gfade").value = String(st.settings.game.fadeScale ?? 1); $("gcollect").checked = !!st.settings.game.collect; $("gunlock").checked = !!st.preset.unlockAll; $("gunlockhint").style.display = $("gunlock").checked ? "" : "none";
+  $("gport").value = st.settings.game.port; $("gboot").value = st.settings.game.boot; $("gfade").value = String(st.settings.game.fadeScale ?? 1); $("gpitvary").value = String(st.settings.game.pitVary ?? 0); $("gpitbad").value = String(st.settings.game.pitBad ?? 0); $("gcollect").checked = !!st.settings.game.collect; $("gunlock").checked = !!st.preset.unlockAll; $("gunlockhint").style.display = $("gunlock").checked ? "" : "none";
   $("clucky").checked = !!st.settings.game.luckyDay;
   $("cunlucky").checked = !!st.settings.game.unluckyDay && !$("clucky").checked;
   $("gnetrelay").value = st.settings.game.netRelay || ""; $("gnet").value = st.settings.game.net || "off"; $("gnetname").value = st.settings.game.netName || ""; $("gnetaddr").value = st.settings.game.netAddress || ""; $("gnetport").value = st.settings.game.netPort || 27104; netShow();
   $("mdir").textContent = st.modelsDir; $("edir").textContent = st.exports; $("tdir").textContent = st.textures;
-  renderOverrides(); renderPython(); renderGameFiles(); renderRecomp(); tick();
+  renderOverrides(); renderPython(); renderGameFiles(); renderRecomp(); renderSetup(st.setup); tick();
+  if (st.settings.setup?.iso && !$("supath").value) $("supath").value = st.settings.setup.iso;
+  // first start (or setup not finished): open on the Setup tab
+  if (!window.__suShown && !(st.setup.files && st.setup.code)) { window.__suShown = 1; document.querySelector('nav button[data-tab="setup"]').click(); }
 }
+// the one-button setup card
+let suLogNext = 0, suJob = 0;
+function renderSetup(u) {
+  if (!u) return; const running = !!u.step, item = (ok, now, t) => '<div>' + (ok ? '<span class="pill ok">done</span> ' : now ? '<span class="pill run">working</span> ' : '<span class="pill">to do</span> ') + t + '</div>';
+  $("sulist").innerHTML = item(u.files, u.step === "extract", "Copy the game's files from your disc image") + item(u.code, u.step === "build", "Build the game for your computer");
+  if (u.error && window.__suErr !== u.error) { window.__suErr = u.error; $("sulog").closest("details").open = true; }
+  $("suisorow").style.display = u.files ? "none" : "";
+  $("surun").style.display = u.files && u.code ? "none" : ""; $("surun").disabled = running; $("sucancel").style.display = running ? "" : "none";
+  $("surun").textContent = u.files ? "Finish setup" : "Set up the game";
+  $("sudone").style.display = u.files && u.code ? "" : "none";
+  if (!running) { $("sustate").innerHTML = u.error ? '<span style="color:var(--bad)">' + esc(u.error) + '</span>' : ""; if (!u.error) $("subar").style.width = u.files && u.code ? "100%" : "0"; }
+  $("gnodata").style.display = u.files ? "none" : "";
+}
+$("supick").onclick = async () => { try { $("supick").disabled = true; const r = await api("/api/pickiso", {}); if (r.path) $("supath").value = r.path; } catch (e) { say(e); } finally { $("supick").disabled = false; } };
+$("surun").onclick = async () => { try { $("sulog").textContent = ""; renderSetup(await api("/api/setup", { path: $("supath").value })); } catch (e) { say(e); } };
+$("sucancel").onclick = () => { if (confirm("Stop the setup? You can start it again later.")) api("/api/cancel", {}).catch(say); };
+$("sutoplay").onclick = e => { e.preventDefault(); document.querySelector('nav button[data-tab="play"]').click(); };
 $("usoften").oninput = () => $("usoftenv").textContent = Number($("usoften").value).toFixed(1);
 function renderOverrides() {
   $("otable").innerHTML = st.bundles.filter(b => b.overrides).map(b => '<tr><td>' + b.label + '</td><td><code>' + b.name + '</code></td><td>' + b.overrides + '</td><td><button class="btn danger" data-clear="' + b.name + '">Remove</button></td></tr>').join("") || '<tr><td colspan="4" style="color:var(--dim)">None yet. Upscale some pictures in the Textures tab.</td></tr>';
@@ -626,7 +745,16 @@ function renderPython() {
 function appendLog(el, lines) { if (!lines.length) return; const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 20; el.textContent += lines.join("\n") + "\n"; if (atEnd) el.scrollTop = el.scrollHeight; }
 async function tick() {
   try {
-    const s = await api("/api/status"); st.game = s.game; st.job = s.job;
+    const s = await api("/api/status"); st.game = s.game; st.job = s.job; st.setup = s.setup; renderSetup(s.setup);
+    const u = s.setup, sj = s.job;
+    if (u.step && sj) {
+      $("sustate").textContent = u.step === "extract" ? "Step 1 of 2: copying the game's files… " + sj.step + "%"
+        : "Step 2 of 2: building the game for your computer… " + (sj.total ? sj.step + " of " + sj.total + " parts" : "getting ready");
+      $("subar").style.width = (u.step === "extract" ? sj.step : sj.total ? Math.round(100 * sj.step / sj.total) : 2) + "%";
+      if (sj.id !== suJob) { suJob = sj.id; suLogNext = 0; }
+      const sl = await api("/api/log?which=job&since=" + suLogNext); appendLog($("sulog"), sl.lines); suLogNext = sl.next;
+      if (s.recomp) st.recomp = s.recomp;
+    }
     const g = s.game, running = g && g.running;
     $("start").disabled = !!running; $("stop").disabled = !running;
     $("cunlucky").disabled = !!running; $("cunluckyhint").textContent = running
@@ -661,14 +789,11 @@ async function tick() {
 }
 function renderRecomp() {
   const r = st.recomp; if (!r) return;
-  const S = { ready: ["ok", "built for this default.exe"], missing: ["bad", "not built"], other: ["bad", "built for another default.exe: build again"] }[r.state];
-  $("rcinfo").innerHTML = '<span class="pill ' + S[0] + '">' + S[1] + '</span> <span class="hint">compiler: ' + (r.compiler.ok ? esc(r.compiler.version) + ' <code>' + esc(r.compiler.clang) + '</code>' : esc(r.compiler.why)) + '</span>';
+  const S = { ready: ["ok", "built for this default.exe"], missing: ["bad", "not built"], other: ["bad", "built for another default.exe: build again"] }[r.state] ?? ["bad", "not built"];
+  const old = r.kind === "native" && r.state !== "ready" && r.wasm === "ready" ? ' <span class="hint">(the older WebAssembly build is used until then)</span>' : "";
+  $("rcinfo").innerHTML = '<span class="pill ' + S[0] + '">' + S[1] + '</span>' + old + ' <span class="hint">compiler: ' + (r.compiler.ok ? esc(r.compiler.version) + ' <code>' + esc(r.compiler.clang) + '</code>' : esc(r.compiler.why)) + '</span>';
   $("rcrun").disabled = !r.compiler.ok || !r.exe;
-  const N = { ready: ["ok", "native version built: the game uses it"], missing: ["", "native version not built"], other: ["bad", "native version built for another default.exe: build again"], unsupported: ["", "native version: x64 processors only"] }[r.native] ?? ["", ""];
-  $("rcnativeinfo").innerHTML = '<span class="pill ' + N[0] + '">' + N[1] + '</span> The native version is the same game code compiled for your processor instead of WebAssembly: about 15% less processor time per frame, the same game. It takes 10–20 minutes and needs the full LLVM installed (on Windows the <code>LLVM-…-win64.exe</code> installer from <a href="https://github.com/llvm/llvm-project/releases" target="_blank">the LLVM releases</a>), not the compiler included here. ' + (r.nativeTools.ok ? 'Compiler: ' + esc(r.nativeTools.version) + ' <code>' + esc(r.nativeTools.clang) + '</code>' : '<span style="color:var(--dim)">' + esc(r.nativeTools.why) + '</span>');
-  $("rcnative").disabled = !r.nativeTools.ok || !r.exe || r.native === "unsupported";
 }
-$("rcnative").onclick = async () => { try { await api("/api/recomp", { native: true }); $("rcstate").textContent = "starting…"; } catch (e) { say(e); } };
 $("rcrun").onclick = async () => { try { await api("/api/recomp", {}); $("rcstate").textContent = "starting…"; } catch (e) { say(e); } };
 $("rccheck").onclick = async () => { try { st.recomp = await api("/api/recomp", { check: true }); renderRecomp(); } catch (e) { say(e); } };
 function renderGameFiles() {
@@ -705,7 +830,7 @@ async function moneyRequest(action) {
 $("cmoneyAdd").onclick = () => moneyRequest("add");
 $("cmoneyRemove").onclick = () => moneyRequest("remove");
 $("cmoneyRefresh").onclick = () => moneyRequest();
-$("start").onclick = async () => { try { glogNext = 0; $("glog").textContent = ""; await api("/api/game/start", { port: Number($("gport").value), boot: $("gboot").value, fadeScale: Number($("gfade").value), unlockAll: $("gunlock").checked, collect: $("gcollect").checked, net: $("gnet").value, netName: $("gnetname").value, netAddress: $("gnetaddr").value, netPort: Number($("gnetport").value), netRelay: $("gnetrelay").value }); } catch (e) { say(e); } };
+$("start").onclick = async () => { if (st.setup && !st.setup.files) { document.querySelector('nav button[data-tab="setup"]').click(); return; } try { glogNext = 0; $("glog").textContent = ""; await api("/api/game/start", { port: Number($("gport").value), boot: $("gboot").value, fadeScale: Number($("gfade").value), pitVary: Number($("gpitvary").value), pitBad: Number($("gpitbad").value), unlockAll: $("gunlock").checked, collect: $("gcollect").checked, net: $("gnet").value, netName: $("gnetname").value, netAddress: $("gnetaddr").value, netPort: Number($("gnetport").value), netRelay: $("gnetrelay").value }); } catch (e) { say(e); } };
 // online: what to fill in, and while the game runs who is connected
 const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 function netShow() { const m = $("gnet").value; document.querySelectorAll(".netjoin").forEach(e => e.style.display = m === "join" ? "" : "none"); document.querySelectorAll(".neton").forEach(e => e.style.display = m === "off" ? "none" : ""); $("gnetport").parentElement.style.display = m === "off" || $("gnetrelay").value.trim() ? "none" : ""; $("gnetname").parentElement.style.display = m === "off" ? "none" : ""; netInfo(); }

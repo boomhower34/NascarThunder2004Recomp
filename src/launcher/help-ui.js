@@ -5,15 +5,14 @@
   const NAMES = { sched: "Schedules", tex: "Textures", ovr: "Overrides", cstats: "Career stats" };
   const go = tab => `<a href="#" data-go="${tab}">${NAMES[tab] ?? tab[0].toUpperCase() + tab.slice(1)} tab</a>`;
   const k = s => `<kbd>${s}</kbd>`;
-  const T = [
+  const T0 = [
     { id: "achievements", title: "Achievements", tags: "achievement unlock qualifying career", body: `
       <p>Achievements unlock as you play and appear briefly in the game window. See the ${go("achievements")} for your progress.</p>
       <p>Reach the career hub (including by loading a career) or complete a timed qualifying lap to earn the first two. Progress is kept with the active preset's saves and is not awarded retroactively.</p>` },
     { id: "start", title: "Getting started", tags: "play start game port intro title menu", body: `
       <p>The launcher starts the game in a window of its own. Everything you set up here (drivers, teams, sponsors, tracks, schedules, career rules) is applied to the game when it starts. The game's own files are never changed, so you can always get the plain game back.</p>
       <ol>
-        <li>First time only: on the ${go("setup")}, under <b>Game files</b>, paste the path of your NASCAR Thunder 2004 disc image (<code>.iso</code> / <code>.xiso</code>) and press <b>Extract</b>. This takes <code>default.xbe</code> and the <code>Data</code> folder out of it (about 3.2 GB). Running it again only replaces missing or incomplete files. It also makes <code>default.exe</code> from the XBE.</li>
-        <li>First time only: under <b>Game code</b> on the same tab, press <b>Build game code</b>. This recompiles the game's code for your computer (5–10 minutes). The compiler it needs comes with the download (in <code>tools/llvm</code>); the card says if it can't be found or started. Without it the game still runs, but the first races stutter while it warms up a cache, and after that the game code takes about twice the processor time.</li>
+        <li>First time only: on the ${go("setup")}, press <b>Choose…</b> and pick the disc image of your NASCAR Thunder 2004 (<code>.iso</code> / <code>.xiso</code>), then press <b>Set up the game</b>. The launcher copies the game's files out of the image (about 3.2 GB) and then builds the game's code for your computer's processor: about 15–25 minutes in all. Everything it needs comes with the download, so there is nothing to install. If it stops (a wrong file, or you closed the launcher), press the button again: it carries on from where it got to. The two steps are also under "Each step on its own" on that tab.</li>
         <li>Pick a <b>preset</b> at the top right (or keep "Main"). See <a href="#" data-topic="presets">Presets</a>.</li>
         <li>Change whatever you like in the other tabs and save each card.</li>
         <li>On the ${go("play")}, press <b>Start game</b>. The game opens in its own window (${k("F11")} or ${k("Alt")}+${k("Enter")}: full screen).</li>
@@ -66,6 +65,7 @@
       <p>Open the <b>Controls &amp; graphics</b> page while the game runs, pick your wheel, and move each control (steering, throttle, brake, buttons) when asked; the page shows every axis and button live. You can set the full lock angle, the centre dead zone and the pedal curve. Set-ups made earlier in the browser version can be copied over on the same page (check the axes afterwards).</p>` },
     { id: "gfx", title: "Graphics, sound and display", tags: "graphics catch fence pop-in fade distance antialiasing render scale texture filtering anisotropic volume sharp", body: `
       <p><b>Catch fence distance</b> (launcher, Play tab, before starting the game): the game fades the catch fence and some other track details out ahead of you (at Talladega from about 900 ft, gone at 1400 ft), which shows as pop-in. 1.5× to 4× draws them that much farther away (a few more draw calls). 1× is the game's own.</p>
+      <p><b>AI pit stop times</b> and <b>Bad AI pit stops</b> (launcher, Play tab, before starting the game): the game gives every AI car the same stop in its stall. "Vary" adds a random 0 to 2, 4 or 8 seconds to each AI stop; a bad stop (a fumbled tyre, a stuck lug nut) adds 5 to 12 seconds, at the chance you pick. Your own stops are never changed.</p>
       <p>On the <b>Controls &amp; graphics</b> page (applied to the running game at once):</p>
       <ul>
         <li><b>Antialiasing</b>: smooths jagged edges (off, 2×, 4×, 8×, up to what your graphics card supports).</li>
@@ -75,8 +75,11 @@
         <li><b>Sharpening</b>: brings back detail softened by filtering and scaling; 25–50% looks natural.</li>
         <li><b>Bloom</b>: a soft glow around bright parts (sky, lights, white paint).</li>
         <li><b>Colour</b>: the game's own, vivid (more saturation and contrast) or film (a filmic tone curve).</li>
+        <li><b>Camera bounce (chase view)</b>: the chase camera is fixed to the car, so every bump and seam the car hops over moves the whole picture. "Reduced" and "steady" smooth the camera's height and tilt while it still follows climbs, dips and banking; the turning is the game's.</li>
+        <li><b>Sync to the monitor (vsync)</b>: waits for your screen's refresh before showing each picture, so frames are evenly spaced and the picture does not tear. Try it if the race feels slightly rough at 60; it can add a few milliseconds of delay.</li>
+        <li><b>Frame rate</b>: 60 is the game's own. 30 shows every other frame (the game still runs at full speed; less work for a slower computer). 120 adds an in-between frame after each game frame, with the cars and camera halfway between two frames: smoother on a 120 Hz or faster screen, at the cost of half a frame (8 ms) more delay and more graphics work. It is new: a camera cut or a fast-spinning wheel can look odd for one in-between frame.</li>
       </ul>
-      <p><b>Volume</b> is on the same page; ${k("M")} mutes. For sharper menus, portraits and fonts, see <a href="#" data-topic="textures">Upscaled pictures</a>.</p>` },
+      <p><b>Volume</b> is on the same page; ${k("M")} mutes. ${window.NT04_UPSCALING ? 'For sharper menus, portraits and fonts, see <a href="#" data-topic="textures">Upscaled pictures</a>.' : ""}</p>` },
     { id: "unlock", title: "Unlock everything", tags: "unlock thunder plates cheat all cars tracks", body: `
       <p>Tick <b>Unlock everything</b> on the ${go("play")} and every Thunder Plate goes to all four profiles when the game starts. That covers every car and driver; the locked races and tracks (night, infield, fantasy, All-Star, Shootout); Create-A-Car templates and paints; every sponsor level; and the extras.</p>
       <p>This is set per preset. A profile saved while it's on keeps the unlocks after you turn it off, so make a separate preset if you want to keep a profile that earns them the normal way.</p>` },
@@ -85,7 +88,7 @@
       <ul><li>drivers, teams, sponsors, tracks, schedules and career settings (the Roster, Tracks, Schedules, Career, Rookies and Sponsors tabs);</li>
         <li>saves (profiles, seasons, careers, EA SPORTS Bio, system settings);</li>
         <li>"Unlock everything" setting.</li></ul>
-      <p>Shared by all presets: the game itself, upscaled pictures, upscaling models and the other launcher settings.</p>
+      <p>Shared by all presets: the game itself, ${window.NT04_UPSCALING ? "upscaled pictures, upscaling models and " : ""}the other launcher settings.</p>
       <ul>
         <li><b>Switch</b> with the menu at the top right or on the ${go("presets")}. Stop the game first.</li>
         <li><b>New preset</b>: "Start from" copies another preset's set-up so you can change it without touching the original. Tick "also copy its saves" to bring its saves along; otherwise the new preset starts with fresh profiles, seasons and careers.</li>
@@ -211,6 +214,8 @@
   @media (max-width:700px){#help .hwrap{grid-template-columns:1fr}#help .htoc{position:static;flex-direction:row;flex-wrap:wrap}}`;
   document.head.appendChild(css);
   const toc = root.querySelector("#htoc"), body = root.querySelector("#hbody");
+  // (picture upscaling is hidden for now unless the launcher runs with NT04_UPSCALING=1)
+  const T = T0.filter(t => t.id !== "textures" || window.NT04_UPSCALING);
   toc.innerHTML = T.map(t => `<a href="#" data-topic="${t.id}">${t.title}</a>`).join("");
   body.innerHTML = T.map(t => `<div class="htopic" id="h_${t.id}"><h3>${t.title}</h3>${t.body}</div>`).join("");
   const text = new Map(T.map(t => [t.id, (t.title + " " + t.tags + " " + root.querySelector("#h_" + t.id).textContent).toLowerCase()]));

@@ -8,6 +8,7 @@ import { Pic, rgba } from "./window-overlay.mjs";
 const WHEEL_BUTTONS = ["A", "B", "X", "Y", "WHITE", "BLACK", "START", "BACK", "LTHUMB", "RTHUMB", "UP", "DOWN", "LEFT", "RIGHT"];
 const BOARD_BUTTONS = [[-1, "none"], [11, "R3 (right stick click)"], [10, "L3 (left stick click)"], [8, "Back / View"], [4, "LB"], [5, "RB"], [3, "Y"], [2, "X"], [12, "D-pad up"], [13, "D-pad down"], [14, "D-pad left"], [15, "D-pad right"]];
 const AA = [0, 2, 4, 8], SCALE = [1, 2, 3, 4], AF = [0, 1, 2, 4, 8, 16], AF_NAME = { 0: "off", 1: "trilinear" };
+const FPS = [30, 60, 120], FPS_NAME = { 30: "30", 60: "60 (the game's own)", 120: "120 (in-between frames)" };
 const SHARP = [0, 25, 50, 75, 100], BLOOM = [0, 15, 30, 50], BLOOM_NAME = { 0: "off", 15: "low", 30: "medium", 50: "high" }, COLOR = [0, 1, 2], COLOR_NAME = ["the game's own", "vivid", "film"];
 const COL = { panel: rgba("rgba(10,12,18,.92)"), border: rgba("rgba(255,255,255,.14)"), title: rgba("#fff"), text: rgba("#dde1e8"), dim: rgba("#8d95a5"), sel: rgba("rgba(122,162,255,.22)"),
   selBar: rgba("#7aa2ff"), value: rgba("#ffd24a"), note: rgba("#9fe0b0"), warn: rgba("#ffb080") };
@@ -20,7 +21,7 @@ export class SettingsMenu {
   constructor(env) { this.e = env; this.open = false; this.stack = []; this.sel = 0; this.note = ""; this.capture = null; this.dirty = true; this.devIx = 0; this.padPrev = new Map(); this.repeatAt = 0; }
   toggle() { this.open = !this.open; this.stack = this.open ? ["main"] : []; this.sel = 0; this.note = ""; this.capture = null; this.dirty = true; this.padPrev.clear(); }
   J(k) { try { return JSON.parse(this.e.get(k) ?? "null"); } catch { return null; } }
-  gfx() { return { aa: 0, scale: 1, af: 0, fxaa: 0, sharpen: 0, bloom: 0, color: 0, ...(this.J("nt04.gfx") ?? {}) }; }
+  gfx() { return { aa: 0, scale: 1, af: 0, fxaa: 0, sharpen: 0, bloom: 0, color: 0, fps: 60, vsync: 0, cam: 0, ...(this.J("nt04.gfx") ?? {}) }; }
   setGfx(k, v) { this.e.set("nt04.gfx", JSON.stringify({ ...this.gfx(), [k]: v })); }
   audio() { return { volume: 0.7, muted: false, ...(this.J("nt04.audio") ?? {}) }; }
   keys() { return this.J("nt04.keys") ?? this.e.defaults; }
@@ -46,6 +47,9 @@ export class SettingsMenu {
       { label: "Sharpening", value: g.sharpen ? `${g.sharpen}%` : "off", left: () => this.setGfx("sharpen", cycle(SHARP, g.sharpen, -1)), right: () => this.setGfx("sharpen", cycle(SHARP, g.sharpen, 1)) },
       { label: "Bloom (glow)", value: BLOOM_NAME[g.bloom] ?? `${g.bloom}%`, left: () => this.setGfx("bloom", cycle(BLOOM, g.bloom, -1)), right: () => this.setGfx("bloom", cycle(BLOOM, g.bloom, 1)) },
       { label: "Colour", value: COLOR_NAME[g.color] ?? COLOR_NAME[0], left: () => this.setGfx("color", cycle(COLOR, g.color, -1)), right: () => this.setGfx("color", cycle(COLOR, g.color, 1)) },
+      { label: "Camera bounce (chase view)", value: ["the game's", "reduced", "steady"][g.cam | 0] ?? "the game's", left: () => this.setGfx("cam", ((g.cam | 0) + 2) % 3), right: () => this.setGfx("cam", ((g.cam | 0) + 1) % 3) },
+      { label: "Sync to the monitor (vsync)", value: g.vsync ? "on" : "off", enter: () => this.setGfx("vsync", g.vsync ? 0 : 1), left: () => this.setGfx("vsync", g.vsync ? 0 : 1), right: () => this.setGfx("vsync", g.vsync ? 0 : 1) },
+      { label: "Frame rate", value: (FPS_NAME[g.fps] ?? `${g.fps}`) + (g.fps === 120 && this.J("nt04.fpsNote") ? ` — too heavy (${this.J("nt04.fpsNote").rate}/s): shown as 60; lower Render scale or AA` : ""), left: () => this.setGfx("fps", cycle(FPS, g.fps, -1)), right: () => this.setGfx("fps", cycle(FPS, g.fps, 1)) },
       { label: "Full screen", value: this.e.fullscreen() ? "on" : "off", left: () => this.e.setFullscreen(!this.e.fullscreen()), right: () => this.e.setFullscreen(!this.e.fullscreen()), enter: () => this.e.setFullscreen(!this.e.fullscreen()) }];
     if (page === "sound") { const vol = v => this.e.set("nt04.audio", JSON.stringify({ ...a, volume: Math.max(0, Math.min(1, Math.round(v * 20) / 20)) }));
       return [{ label: "Volume", value: `${Math.round(a.volume * 100)}%`, left: () => vol(a.volume - 0.05), right: () => vol(a.volume + 0.05) },

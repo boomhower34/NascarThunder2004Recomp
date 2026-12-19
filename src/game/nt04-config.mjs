@@ -41,6 +41,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { packState } from "../tracks/track-pack.mjs";
 import { repairGenerated, ensureTables, NEWS_TYPE, applyPoolRemoved, snapshotSkills } from "./silly-season.mjs";
+import { ensureHistoryTables } from "./career-history.mjs";
 
 const KEYED = { races: ["RACE", "RAID"], drivers: ["DRVR", "DRID"], cars: ["CARS", "CRID"], teams: ["TEAM", "TMID"], tracks: ["TRCK", "TRID"] };
 
@@ -141,6 +142,10 @@ export function applyConfig(db, cfg) {
     repairGenerated(db);
     if (cfg.sillySeason.contracts?.enabled || cfg.sillySeason.sponsors?.enabled) ensureTables(db);   // contracts, team prestige and sponsor deals, kept in career saves
   });
+  // the season history's tables (career-history.mjs) on every load, so every career save carries them: they were
+  // registered (STAB) only when a season was archived, so a save made in the next game session left them out and the
+  // save after that loaded without them (the kept seasons were gone: the player's 2003 after his 2004)
+  step("season history tables", () => ensureHistoryTables(db));
   db.invalidate?.();                            // rows were edited in place: drop the database's equality indexes
   snapshotSkills(db);                          // (the track skills rating changes start from: silly-season.mjs)
   return problems;

@@ -11,14 +11,16 @@ and careers.
 NASCAR Thunder 2004 is a trademark of its owners. This project is not affiliated with or endorsed by Electronic Arts,
 NASCAR or Microsoft.
 
+**Discord:** questions, bug reports and development chat on the project's server: https://discord.gg/3ueAUQXHUk
+
 ## Playing
 
 1. Download the package for your system from [Releases](../../releases) and extract it anywhere.
    Node.js and the C compiler are included: nothing to install.
 2. Start **Launch.bat** (Windows), **Launch.command** (macOS) or **launch.sh** (Linux). The launcher opens in a window of its own (Chrome or Edge in app mode; your default browser if neither is installed).
-3. **Setup tab → Game files:** paste the path of your disc image and press **Extract**.
-4. **Setup tab → Game code:** press **Build game code** (5–15 minutes, once).
-5. **Play tab → Start game.** The game opens in its own window (F11 or Alt+Enter: full screen). Wheels, keys and
+3. The launcher opens on the **Setup tab**: press **Choose…**, pick your disc image, then press **Set up the game**.
+   It copies the game's files out of the image and builds the game for your computer (15–25 minutes, once).
+4. **Play tab → Start game.** The game opens in its own window (F11 or Alt+Enter: full screen). Wheels, keys and
    graphics: the **Controls & graphics** link beside the game's status while it runs.
 
 The launcher's **Help** tab covers everything else: controls, graphics options, presets, and all the editors.
@@ -63,7 +65,8 @@ Setup from a disc image:
 
 - `src/setup/xiso.mjs` reads the XDVDFS image.
 - `src/setup/xbe2pe.mjs` turns `default.xbe` into the PE image the code runs from.
-- `src/cpu/recomp.mjs` builds `recomp.wasm` for that exact executable.
+- `src/cpu/recomp.mjs` compiles the game code for that exact executable: a native add-on for x86-64
+  processors (`recomp-native-<platform>-x64.node`), or `recomp.wasm` on others.
 
 ### Project layout
 
@@ -88,19 +91,19 @@ docs/                 reverse-engineering notes (analysis_notes.md) and research
 ```
 
 The game files, saves, presets, roster and built game code go in the project folder next to `launcher.mjs`
-(`Data/`, `save/`, `presets/`, `roster/`, `recomp.wasm`). `.gitignore` keeps them out of the repository.
+(`Data/`, `save/`, `presets/`, `roster/`, the built game code). `.gitignore` keeps them out of the repository.
 
 `docs/analysis_notes.md` is the running record of the reverse engineering: memory layouts, functions, the database,
 the bugs found along the way. `docs/research/` holds analysis tables (stages, components, UI natives).
 
 ## Developing
 
-You need [Node.js](https://nodejs.org) 22 or newer, and for building the game code, LLVM's clang with the WebAssembly
-target and `wasm-ld` (any LLVM 18 or newer). There are no npm packages.
+You need [Node.js](https://nodejs.org) 22 or newer, and for building the game code, LLVM's clang and lld (any LLVM 18
+or newer from llvm.org, or unpacked into `tools/llvm`). There are no npm packages.
 
 ```sh
 node src/setup/xiso.mjs extract "path/to/NASCAR Thunder 2004.iso" .   # Data/, default.xbe and default.exe here
-node src/cpu/recomp.mjs --calls 369 --executed --all                 # recomp.wasm + recomp.json for this default.exe
+node src/cpu/recomp.mjs --calls 369 --executed --all --native        # the native game code for this default.exe
 node launcher.mjs                                                    # the launcher, at http://localhost:8800
 ```
 
@@ -121,7 +124,9 @@ node make-release.mjs                 # release/NT04-Recomp-<date>-<platform>.zi
 - Collects the files the launcher reaches by following the code from `launcher.mjs`.
 - Refuses anything from the game, or built from it.
 - Adds the official Node.js build for each platform, checked against nodejs.org's checksums.
-- Adds clang and wasm-ld from [wasi-sdk](https://github.com/WebAssembly/wasi-sdk), with LLVM's licence texts.
+- Adds clang and lld from the official [LLVM](https://github.com/llvm/llvm-project/releases) build for each platform
+  (with the headers the build includes and LLVM's licence texts), so players install nothing. Unpacking LLVM's
+  `.tar.xz` archives needs `tar` (built into Windows 10 and later, macOS and Linux).
 
 Downloads are cached and pinned in `release/cache`. Packages have only the start file and `README.txt` at the top,
 with everything else in `app/`.
@@ -135,8 +140,7 @@ executable. They contain no code or data from the game.
 ## Credits
 
 - [Node.js](https://nodejs.org) (MIT), bundled in release packages.
-- [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) / [LLVM](https://llvm.org) (Apache-2.0 WITH LLVM-exception):
-  clang and wasm-ld, bundled in release packages.
+- [LLVM](https://llvm.org) (Apache-2.0 WITH LLVM-exception): clang and lld, bundled in release packages.
 - [XbSymbolDatabase](https://github.com/Cxbx-Reloaded/XbSymbolDatabase) (MIT): used to identify the XDK library
   functions (`xbe_symbols.json`).
 - [nxdk](https://github.com/XboxDev/nxdk) (CC0-1.0): the Xbox kernel export names (`src/setup/xbe2pe.mjs`).
