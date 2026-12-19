@@ -4,6 +4,12 @@ import { join } from "node:path";
 export const ACHIEVEMENTS = [
   { id: "career", title: "Career Beginnings", description: "Reach the career hub." },
   { id: "qualifying", title: "On the Clock", description: "Complete a timed qualifying lap." },
+  { id: "race_win", title: "Victory Lane", description: "Win a race." },
+  { id: "top3", title: "Podium Finish", description: "Finish in the top 3." },
+  { id: "top5", title: "Top Five", description: "Finish in the top 5." },
+  { id: "career_champion", title: "Career Champion", description: "Win a career championship." },
+  { id: "career_3_championships", title: "Three-Time Champion", description: "Win 3 career championships." },
+  { id: "career_5_championships", title: "Five-Time Champion", description: "Win 5 career championships." },
 ];
 
 export function readAchievements(saveDir) {
@@ -37,10 +43,26 @@ export function createAchievements(saveDir) {
   };
 }
 
-export function observeAchievements(achievements, { screens = [], race = null } = {}) {
+export function observeAchievements(achievements, { screens = [], race = null, db = null } = {}) {
   const unlocked = [];
   if (screens.some(s => s.group === 9 && s.screen === 0)) unlocked.push("career");
   if (race?.active && race.timed && race.session === "Qualifying" &&
       race.board?.some(row => row.player && row.laps > 0 && row.best > 0)) unlocked.push("qualifying");
+  if (race?.over && Array.isArray(race.board)) {
+    const player = race.board.find(row => row.player);
+    if (player) {
+      if (player.pos === 1) unlocked.push("race_win");
+      if (player.pos <= 3) unlocked.push("top3");
+      if (player.pos <= 5) unlocked.push("top5");
+    }
+  }
+  const ginf = db?.tables?.get("GINF")?.rows?.[0];
+  if (ginf?.GMOD === 2) {
+    const playerIds = new Set((db.tables.get("CARS")?.rows ?? []).filter(row => row.PLID >= 0).map(row => row.DRID));
+    const titles = (db.tables.get("DRST")?.rows ?? []).filter(row => row.CWIN && playerIds.has(row.DRID)).length;
+    if (titles >= 1) unlocked.push("career_champion");
+    if (titles >= 3) unlocked.push("career_3_championships");
+    if (titles >= 5) unlocked.push("career_5_championships");
+  }
   return unlocked.map(id => achievements.award(id)).filter(Boolean);
 }

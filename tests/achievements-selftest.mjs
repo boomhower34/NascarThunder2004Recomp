@@ -54,6 +54,28 @@ try {
   message = qualifyingHud.sample(30200);
   assert.equal(observeAchievements(actual, { race: message })[0].id, "qualifying");
   assert.equal(achievementList(join(root, "qualifying-state")).find(x => x.id === "qualifying").unlockedAt !== null, true);
+  const raceAwards = createAchievements(join(root, "race-awards"));
+  assert.deepEqual(observeAchievements(raceAwards, { race: { active: true, over: false, board: [{ player: true, pos: 1 }] } }), []);
+  assert.deepEqual(observeAchievements(raceAwards, { race: { active: true, over: true, board: [{ player: true, pos: 1 }] } }).map(a => a.id),
+    ["race_win", "top3", "top5"]);
+  const topThree = createAchievements(join(root, "top-three"));
+  assert.deepEqual(observeAchievements(topThree, { race: { active: true, over: true, board: [{ player: true, pos: 3 }] } }).map(a => a.id),
+    ["top3", "top5"]);
+  const topFive = createAchievements(join(root, "top-five"));
+  assert.deepEqual(observeAchievements(topFive, { race: { active: true, over: true, board: [{ player: true, pos: 5 }] } }).map(a => a.id),
+    ["top5"]);
+  const careerAwards = createAchievements(join(root, "career-awards"));
+  const careerDb = n => ({ tables: new Map([
+    ["GINF", { rows: [{ GMOD: 2 }] }],
+    ["CARS", { rows: [{ DRID: 10, PLID: 0 }] }],
+    ["DRST", { rows: Array.from({ length: n }, (_, i) => ({ DRID: 10, CWIN: 1, YEAR: 2010 + i })) }],
+  ]) });
+  assert.deepEqual(observeAchievements(careerAwards, { db: careerDb(1) }).map(a => a.id),
+    ["career_champion"]);
+  assert.deepEqual(observeAchievements(careerAwards, { db: careerDb(3) }).map(a => a.id),
+    ["career_3_championships"]);
+  assert.deepEqual(observeAchievements(careerAwards, { db: careerDb(5) }).map(a => a.id),
+    ["career_5_championships"]);
   const blocked = join(root, "blocked"), retry = createAchievements(join(blocked, "save"));
   writeFileSync(blocked, "not a directory");
   assert.throws(() => observeAchievements(retry, { screens: [{ group: 9, screen: 0 }] }));

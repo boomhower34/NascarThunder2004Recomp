@@ -254,7 +254,7 @@ function step0() {
   if (g?.d3d) g.d3d.oneWait = process.env.NT04_REPLAY60 !== "0" && vm.screens.some(x => x.group === 3 && x.screen === 3);
   const w = g?.d3d ? g.d3d.waits - (step.waits0 ?? g.d3d.waits) : 1; step.periods = Math.min(4, Math.max(1, w)); if (g?.d3d) step.waits0 = g.d3d.waits;
   vm.frame(step.periods * vm.frameMs); frames += step.periods;   // (the status line's game fps: 60 = real time)
-  if (g) checkAchievements({ screens: vm.screens });
+  if (g) checkAchievements({ screens: vm.screens, db: g.db });
   if (g?.dsound) audioParts.push(g.dsound.drainAudio());
   if (client && (++uiCount % 2 === 0 || step.periods > 1)) sendUI();   // (every frame at 30 fps)
   if (client) sendAudio();   // sound every frame (~17 ms of it): the page's player can keep a shorter buffer
@@ -386,7 +386,7 @@ function hudStartFix() {
     }
   } catch {}
 }
-function sendRace() { let m = null; try { m = hud.sample(g.stepNo * vm.frameMs); } catch (e) { if (!sendRace.warned) { sendRace.warned = true; console.log("race hud:", e.message); } } if (m) { checkAchievements({ race: m }); client?.send(JSON.stringify(m)); } }
+function sendRace() { let m = null; try { m = hud.sample(g.stepNo * vm.frameMs); } catch (e) { if (!sendRace.warned) { sendRace.warned = true; console.log("race hud:", e.message); } } if (m) { checkAchievements({ race: m, db: g?.db }); client?.send(JSON.stringify(m)); } }
 function sendUI() { const msg = ui.frame(vm, game.assets); if (msg) client.send(msg); }
 function sendInfo() {
   if (!client) return;
