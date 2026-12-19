@@ -39,6 +39,7 @@ import { createRaceHud } from "./game/race-hud.mjs";
 import { createFieldSpread } from "./game/field-spread.mjs";
 import { skipMusic } from "./game/music-skip.mjs";
 import { createRaceRelationshipCheat } from "./game/race-relationship-cheat.mjs";
+import { careerMoney } from "./game/career-money.mjs";
 import { userRoot } from "./game/nt04-config.mjs";
 import { readTerfEntry } from "./game/terf.mjs";
 import * as fsMod from "node:fs";
@@ -70,6 +71,16 @@ const [group, screen, args] = boot === "flow" ? ["flow", 0, []] : boot === "titl
 const seed = process.env.NT04_SEED ? Number(process.env.NT04_SEED) >>> 0 : (Date.now() ^ (Math.random() * 2 ** 32)) >>> 0;
 const game = openScreen(dataDir, group, screen, { args, time: 0, seed });
 const vm = game.vm, g = game.game?.game ?? null;
+process.on("message", message => {
+  if (message?.type !== "career-money") return;
+  try {
+    if (Date.now() > message.deadline) throw new Error("The request expired; refresh the balance and try again.");
+    const result = careerMoney(g?.db, vm.focus, message.change);
+    process.send?.({ type: "career-money-result", id: message.id, result });
+  } catch (e) {
+    process.send?.({ type: "career-money-result", id: message.id, error: e.message });
+  }
+});
 // online racing (netplay.mjs): --net-host (listen on --net-port, default 27104) or --net-join <address[:port]>,
 // --net-name <name>; the same from NT04_NET_HOST=1 / NT04_NET_JOIN / NT04_NET_NAME / NT04_NET_PORT
 const netPort = Number(opt("--net-port", process.env.NT04_NET_PORT ?? NET_DEFAULT_PORT)), netJoin = opt("--net-join", process.env.NT04_NET_JOIN);

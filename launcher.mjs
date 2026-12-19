@@ -146,7 +146,7 @@ function startGame() {
   const log = newLog(), port = settings.game.port | 0, boot = settings.game.boot;
   const s = settings.game, netArgs = s.net === "host" ? ["--net-host"] : s.net === "join" && s.netAddress ? ["--net-join", s.netAddress] : [];
   if (netArgs.length) netArgs.push("--net-port", String(s.netPort | 0 || 27104), ...(s.netName ? ["--net-name", s.netName] : []), ...(s.netRelay ? ["--net-relay", s.netRelay] : []));
-  const p = spawn(process.execPath, [join(here, "src/main.mjs"), DATA, "--port", String(port), "--boot", boot, ...netArgs], { cwd: here, windowsHide: false,   // (not hidden: the game's window would be too)
+  const p = spawn(process.execPath, [join(here, "src/main.mjs"), DATA, "--port", String(port), "--boot", boot, ...netArgs], { cwd: here, windowsHide: false, stdio: ["pipe", "pipe", "pipe", "ipc"],   // (not hidden: the game's window would be too)
     env: { ...process.env, NT04_MUSIC_DIR: join(here, "music"), ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), NT04_UNLUCKY_DAY: s.unluckyDay && !s.luckyDay ? "1" : "0", NT04_LUCKY_DAY: s.luckyDay ? "1" : "0", ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
   game = { running: true, port, log, proc: p, ready: false, code: null };
   const g = game, onData = d => { const s = d.toString(); g.log.push(s); if (/game window: OpenGL/.test(s)) g.ready = true; if (/game window: could not open/.test(s)) g.failed = true; };
@@ -154,6 +154,29 @@ function startGame() {
   p.on("error", e => { g.log.push(`could not start: ${e.message}`); g.running = false; });
   p.on("close", code => { g.running = false; g.ready = false; g.code = code; g.log.push(`game server stopped (exit code ${code})`); });
   return game;
+}
+let nextMoneyRequest = 0;
+function requestCareerMoney(change = null) {
+  if (!game?.running || !game.proc.connected) throw new Error("Start the game and open your career's main menu first.");
+  const proc = game.proc, id = ++nextMoneyRequest, timeout = 30000;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer); proc.off("message", receive); proc.off("exit", exited); proc.off("disconnect", disconnected);
+      error ? reject(error) : resolve(result);
+    };
+    const receive = message => {
+      if (message?.type !== "career-money-result" || message.id !== id) return;
+      finish(message.error ? new Error(message.error) : null, message.result);
+    };
+    const exited = () => finish(new Error("The game stopped before responding."));
+    const disconnected = () => finish(new Error("Lost connection to the game. Refresh the balance before retrying."));
+    const timer = setTimeout(() => finish(new Error("The game did not respond. Refresh the balance before retrying.")), timeout);
+    proc.on("message", receive); proc.once("exit", exited); proc.once("disconnect", disconnected);
+    proc.send({ type: "career-money", id, change, deadline: Date.now() + timeout }, error => { if (error) finish(error); });
+  });
 }
 
 // ---------------------------------------------------------------- what is on disk
@@ -215,6 +238,13 @@ const server = http.createServer(async (req, res) => {
       const log = which === "game" ? game?.log : job?.log; return json(res, 200, log ? logView(log, since) : { lines: [], next: 0 });
     }
     if (req.method === "POST" && p === "/api/settings") { const b = await body(req); for (const k of Object.keys(DEFAULTS)) if (b[k]) settings[k] = { ...settings[k], ...b[k] }; saveSettings(); return json(res, 200, { ok: true }); }
+    if (p === "/api/career-money" && req.method === "GET") return json(res, 200, await requestCareerMoney());
+    if (p === "/api/career-money" && req.method === "POST") {
+      const { action, amount } = await body(req);
+      if (!["add", "remove"].includes(action) || !Number.isSafeInteger(amount) || amount < 1 || amount > 2147483647)
+        throw new Error("Choose add or remove and enter a whole-dollar amount between 1 and 2,147,483,647.");
+      return json(res, 200, await requestCareerMoney(action === "add" ? amount : -amount));
+    }
     if (p === "/api/presets") {
       if (req.method === "GET") return json(res, 200, { active: active(), presets: presetIds().map(presetInfo), running: !!game?.running });
       const b = await body(req), busy = () => { if (game?.running) throw new Error("stop the game first"); };
@@ -421,6 +451,12 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
   </div>
 </section>
 <section id="cheat">
+  <div class="card"><h2>Career money</h2>
+    <p class="hint">Start the game and open the career's main menu. Changes apply to the currently loaded career; save it in the game to keep them. Leave and return to the menu to refresh its bank display. Removing more than the balance creates debt.</p>
+    <div class="row"><label>Amount ($) <input type="number" id="cmoney" min="1" max="2147483647" step="1" value="100000"></label>
+      <button class="btn" id="cmoneyAdd">Add money</button><button class="btn" id="cmoneyRemove">Remove money</button><button class="btn" id="cmoneyRefresh">Refresh balance</button></div>
+    <p class="hint" id="cmoneyStatus" role="status">Open the career main menu, then refresh the balance.</p>
+  </div>
   <div class="card"><h2>Unlucky Day</h2>
     <label style="display:flex;align-items:center;gap:8px;color:var(--text)"><input type="checkbox" id="cunlucky"> Make every other driver in the race a rival</label>
     <p class="hint" id="cunluckyhint">Only affects drivers entered in an active race. Original relationships are restored when the race ends. Start the game after changing this setting.</p>
@@ -503,7 +539,7 @@ const $ = id => document.getElementById(id);
 let st = null, glogNext = 0, ulogNext = 0, ujob = 0;
 const api = async (path, data) => { const r = await fetch(path, data === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) }); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; };
 const say = e => alert(e.message || e);
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => { document.querySelectorAll("nav button, section").forEach(x => x.classList.remove("on")); b.classList.add("on"); $(b.dataset.tab).classList.add("on"); if (b.dataset.tab === "cstats") csShow(); });
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { document.querySelectorAll("nav button, section").forEach(x => x.classList.remove("on")); b.classList.add("on"); $(b.dataset.tab).classList.add("on"); if (b.dataset.tab === "cstats") csShow(); if (b.dataset.tab === "cheat") moneyRequest(); });
 // Career stats tab: the Drivers page and the silly season report (the same pages as the game page's), embedded
 let csPage = "drivers"; try { csPage = localStorage.getItem("csPage") || "drivers"; } catch {}
 const CS_HINT = { drivers: "Every driver's ratings, track skills, this season's stats and career totals. Live while the game runs a season or career; otherwise as your season or career was when last loaded or saved.",
@@ -634,6 +670,21 @@ async function saveRelationshipCheats() {
 }
 $("cunlucky").onchange = () => { if ($("cunlucky").checked) $("clucky").checked = false; saveRelationshipCheats(); };
 $("clucky").onchange = () => { if ($("clucky").checked) $("cunlucky").checked = false; saveRelationshipCheats(); };
+let moneyBusy = false;
+async function moneyRequest(action) {
+  if (moneyBusy) return;
+  moneyBusy = true; $("cmoneyAdd").disabled = $("cmoneyRemove").disabled = $("cmoneyRefresh").disabled = true;
+  $("cmoneyStatus").textContent = "Contacting the game…";
+  try {
+    const amount = $("cmoney").valueAsNumber;
+    const result = await api("/api/career-money", action ? { action, amount } : undefined);
+    $("cmoneyStatus").textContent = "Career bank: $" + result.balance.toLocaleString() + (action ? ". Save your career in the game to keep this change." : "");
+  } catch (e) { $("cmoneyStatus").textContent = e.message || String(e); }
+  finally { moneyBusy = false; $("cmoneyAdd").disabled = $("cmoneyRemove").disabled = $("cmoneyRefresh").disabled = false; }
+}
+$("cmoneyAdd").onclick = () => moneyRequest("add");
+$("cmoneyRemove").onclick = () => moneyRequest("remove");
+$("cmoneyRefresh").onclick = () => moneyRequest();
 $("start").onclick = async () => { try { glogNext = 0; $("glog").textContent = ""; await api("/api/game/start", { port: Number($("gport").value), boot: $("gboot").value, fadeScale: Number($("gfade").value), unlockAll: $("gunlock").checked, collect: $("gcollect").checked, net: $("gnet").value, netName: $("gnetname").value, netAddress: $("gnetaddr").value, netPort: Number($("gnetport").value), netRelay: $("gnetrelay").value }); } catch (e) { say(e); } };
 // online: what to fill in, and while the game runs who is connected
 const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
