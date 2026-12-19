@@ -1599,12 +1599,25 @@ function sendPad(force) {
 let boardButton = 11; try { const v = localStorage.getItem("nt04.boardButton"); if (v !== null && Number.isInteger(+v)) boardButton = +v; } catch {}
 function boardButtonOwned() { return boardButton >= 0 && raceBoard.cycling() ? boardButton : -2; }
 const boardHeld = new Set();
+const musicSkipHeld = new Set();
+function pollMusicSkip() {
+  const pads = gamepads(), connected = new Set(pads.map(gp => gp.index));
+  for (const id of musicSkipHeld) if (!connected.has(id)) musicSkipHeld.delete(id);
+  for (const gp of pads) {
+    const profile = wheelProfile(gp), button = profile ? profile.buttons?.RTHUMB : 11;
+    const x = gp.buttons[button], down = !!(x && (typeof x === "object" ? x.pressed || x.value > 0.5 : x > 0.5));
+    if (down && !musicSkipHeld.has(gp.index)) {
+      musicSkipHeld.add(gp.index);
+      if (ws?.readyState === 1) ws.send(JSON.stringify({ t: "musicSkip" }));
+    } else if (!down) musicSkipHeld.delete(gp.index);
+  }
+}
 function pollBoardButton() {
   if (boardButton < 0) return;
   allPads().forEach(gp => { const k = gp.index, x = gp.buttons[boardButton], down = !!(x && (typeof x === "object" ? x.pressed || x.value > 0.5 : x > 0.5));
     if (down && !boardHeld.has(k)) { boardHeld.add(k); raceBoard.nextTab(); } else if (!down) boardHeld.delete(k); });
 }
-setInterval(() => { pollBoardButton(); sendPad(); }, 16);                // gamepads are polled
+setInterval(() => { pollBoardButton(); pollMusicSkip(); sendPad(); }, 16);                // gamepads are polled
 // rumble from the game (XInputSetState: left = low-frequency motor, right = high-frequency), renewed while it lasts
 const rumble = [null, null, null, null];
 const rumbleAt = [0, 0, 0, 0];

@@ -37,6 +37,7 @@ import { BUTTON } from "./xbox/xinput-hle.mjs";
 import { RaceBot } from "./game/race-bot.mjs";
 import { createRaceHud } from "./game/race-hud.mjs";
 import { createFieldSpread } from "./game/field-spread.mjs";
+import { skipMusic } from "./game/music-skip.mjs";
 import { createRaceRelationshipCheat } from "./game/race-relationship-cheat.mjs";
 import { userRoot } from "./game/nt04-config.mjs";
 import { readTerfEntry } from "./game/terf.mjs";
@@ -109,6 +110,7 @@ console.log(`NASCAR Thunder 2004 (Node) — booted ${group === "flow" ? "the gam
 // behind (the emulator is slower than real time in races) and wait while ahead. Between steps the event loop
 // serves the page (frames out, input in).
 const pending = [];
+let skipMusicPending = false;
 let next = performance.now(), frames = 0, emuFps = 0, fpsT = next, uiCount = 0, stepMax = 0;
 // NT04_AUTORACE=1 (testing): the race-weekend menu presses of the scripted tests, in game time, then the race bot
 // drives; the page shows the race as a player would see it (live frame rate, sound)
@@ -213,8 +215,9 @@ function step() {
       if (t1 - t0 > 250) stallProf?.stall(t1 - t0, `screens ${vm.screens.map(x => x.group + "/" + x.screen).join(" ")}`); } }
 }
 function step0() {
-  if (movieGate()) return;
+  if (movieGate()) { skipMusicPending = false; return; }
   if (g) { g.liveClock = !!client; g.liveMark = performance.now() + 33; g.stepNo = (g.stepNo ?? 0) + 1; remote?.stepBegin(); }   // (game time through long calls: gamecode liveClock)
+  if (skipMusicPending) { skipMusicPending = false; try { if (g) skipMusic(g); } catch (e) { console.error(`music skip failed: ${e.message}`); } }
   while (pending.length) { const { m, value } = pending.shift(); vm.press(m, 0, { value }); }
   auto?.next(); skipper?.next();
   // a frame takes as many 60 Hz periods as the vertical blanks the game waited for in the one before (Swap +
@@ -526,6 +529,7 @@ function clientMsg(data) {
   if (msg.t === "hello") { remote?.reset(); ui.reset(); }
   else if (msg.t === "ack") remote?.ready();
   else if (msg.t === "pad" && g?.pads) g.pads.set(msg.port ?? 0, msg);
+  else if (msg.t === "musicSkip") skipMusicPending = true;
   else if (msg.t === "movieEnd") movieEnded(msg.id, msg.reason | 0);
   else if (msg.t === "hitch") logHitch(msg);
   else if (msg.t === "openControls") openAppWindow(`http://localhost:${port}/controls`, { width: 1000, height: 900 });   // (F10 in the game window)

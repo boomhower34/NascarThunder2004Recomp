@@ -35,6 +35,11 @@ The launcher's **Help** tab covers everything else: controls, graphics options, 
 - **Tracks:** track packs from glTF models, NASCAR Racing 2003 track conversion, an object library, and a schedule
   editor.
 - **Presets:** separate set-ups and saves you can switch between.
+- **Soundtrack:** add MP3s in the Music tab for playback alongside the in-game soundtrack (up to 100 tracks, each at
+  most 20 minutes). The library is shared across presets; restart the game after changes. Custom tracks are always
+  included regardless of the game's playlist settings. Click the right stick (R3) to skip a track; if R3 is assigned
+  to the leaderboard, it also cycles the visible leaderboard tabs.
+- **Also:** unlock everything, online races, a live leaderboard, steering wheel support, render scale /
 - **Also:** the **Unlucky Day** cheat (every driver in a race becomes your rival) and **Lucky Day** (every driver
   becomes your ally), unlock everything, online races,
   a live leaderboard, steering wheel support, render scale /

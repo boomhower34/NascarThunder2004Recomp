@@ -33,6 +33,7 @@ import { createTracks } from "./src/launcher/tracks-server.mjs";
 import { createSchedules } from "./src/launcher/schedules-server.mjs";
 import { createCareer } from "./src/launcher/career-server.mjs";
 import { createSponsors } from "./src/launcher/sponsors-server.mjs";
+import { createMusic } from "./src/launcher/music-server.mjs";
 import { findClang, findNativeTools, nativeName } from "./src/cpu/recomp.mjs";
 import { openAppWindow, localUrl } from "./src/launcher/app-window.mjs";
 import { createHash } from "node:crypto";
@@ -42,6 +43,7 @@ const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(k);
 const PORT = Number(opt("--port", 8800));
 const DATA = resolve(opt("--data", join(here, "Data"))), TEXTURES = join(here, "textures"), MODELS = join(here, "models"), EXPORTS = join(here, "exports");
 const SETTINGS = join(here, "launcher-settings.json");
+const music = createMusic({ here });
 // ---------------------------------------------------------------- presets
 // A preset is a separate copy of everything the player makes or plays: roster/ (drivers, teams, sponsors, tracks,
 // schedules, career settings, pictures) and save/ (the game's saves, profiles and EA SPORTS Bio), plus "Unlock
@@ -146,6 +148,7 @@ function startGame() {
   if (netArgs.length) netArgs.push("--net-port", String(s.netPort | 0 || 27104), ...(s.netName ? ["--net-name", s.netName] : []), ...(s.netRelay ? ["--net-relay", s.netRelay] : []));
   const p = spawn(process.execPath, [join(here, "src/main.mjs"), DATA, "--port", String(port), "--boot", boot, ...netArgs], { cwd: here, windowsHide: false,   // (not hidden: the game's window would be too)
    
+    env: { ...process.env, NT04_MUSIC_DIR: join(here, "music"), ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
     env: { ...process.env, ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), NT04_UNLUCKY_DAY: s.unluckyDay && !s.luckyDay ? "1" : "0", NT04_LUCKY_DAY: s.luckyDay ? "1" : "0", ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
   game = { running: true, port, log, proc: p, ready: false, code: null };
   const g = game, onData = d => { const s = d.toString(); g.log.push(s); if (/game window: OpenGL/.test(s)) g.ready = true; if (/game window: could not open/.test(s)) g.failed = true; };
@@ -341,6 +344,9 @@ for k, b in enumerate(bl):
       return json(res, 200, Array.isArray(a) ? a : []); }
     if (req.method === "GET" && p === "/help.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/launcher/help-ui.js"))); }
     if (req.method === "GET" && p === "/tracks.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/launcher/tracks-ui.js"))); }
+    if (req.method === "GET" && p === "/music.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/launcher/music-ui.js"))); }
+    if (req.method === "GET" && p === "/music-encode.mjs") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); return res.end(readFileSync(join(here, "src/launcher/music-encode.mjs"))); }
+    if (await music(req, res, url, { json })) return;
     const S = srv();
     if (await S.roster(req, res, url, { json, body })) return;
     if (await S.tracks(req, res, url, { json, body })) return;
@@ -361,7 +367,7 @@ header{display:flex;align-items:center;gap:14px;padding:18px 24px;border-bottom:
 header h1{margin:0;font-size:20px;letter-spacing:.5px}header h1 b{color:var(--accent)}header .sub{color:var(--dim);font-size:13px}
 header .pbar{margin-left:auto;display:flex;gap:10px;align-items:center} header .pbar select{min-width:160px}
 .plist{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px} .pcard{border:1px solid var(--line);border-radius:9px;padding:12px;background:#0b0e13} .pcard.on{border-color:var(--accent)} .pcard h3{margin:0 0 4px;font-size:14px} .pcard .row{gap:6px;margin-top:8px}
-nav{display:flex;gap:4px;padding:0 24px;border-bottom:1px solid var(--line)}
+nav{display:flex;gap:4px;padding:0 24px;border-bottom:1px solid var(--line);overflow-x:auto}
 nav button{background:none;border:0;color:var(--dim);padding:12px 14px;font:inherit;cursor:pointer;border-bottom:2px solid transparent}
 nav button.on{color:var(--text);border-bottom-color:var(--accent)}
 main{max-width:1100px;margin:0 auto;padding:20px 24px 40px}
@@ -384,6 +390,7 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
 @media (max-width:600px){header,nav,main{padding-left:16px;padding-right:16px}}
 </style></head><body>
 <header><div><h1>NASCAR <b>Thunder</b> 2004</h1><div class="sub">Launcher</div></div><div class="pbar"><label>Preset <select id="psel"></select></label><a href="#" id="pmanage">manage</a></div></header>
+<nav><button data-tab="play" class="on">Play</button><button data-tab="music">Music</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
 <nav><button data-tab="play" class="on">Play</button><button data-tab="cheat">Cheat</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
 <main>
 <section id="play" class="on">
@@ -407,6 +414,13 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
     <p class="hint" id="gnodata" style="display:none;color:var(--bad)">The game's files are not set up yet: see <a href="#" id="gtosetup">Setup → Game files</a>.</p>
     <pre class="log" id="glog"></pre></div>
 </section>
+<section id="music">
+  <div class="card"><h2>Custom music</h2>
+    <p class="hint">MP3s are prepared for playback alongside the in-game soundtrack and shared across presets. Up to 100 tracks, each at most 20 minutes. Restart the game after changing the library. Custom tracks are always included regardless of the game's playlist settings.</p>
+    <p class="hint">Click the right stick (R3) to skip a game soundtrack track. If assigned to the leaderboard, it also cycles its visible tabs.</p>
+    <div class="row" style="margin-top:12px"><label>Add MP3 files <input id="musicFiles" type="file" accept=".mp3,audio/mpeg" multiple></label></div>
+    <p id="musicStatus" class="hint" role="status"></p>
+    <ul id="musicList"></ul>
 <section id="cheat">
   <div class="card"><h2>Unlucky Day</h2>
     <label style="display:flex;align-items:center;gap:8px;color:var(--text)"><input type="checkbox" id="cunlucky"> Make every other driver in the race a rival</label>
@@ -662,7 +676,7 @@ load().catch(say);
 // links to our own pages that would open a tab (Controls & graphics, the career pages, /replay) open a window of their own
 document.addEventListener("click", e => { const a = e.target.closest?.("a[target=_blank]"); if (!a || !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(a.href)) return;
   e.preventDefault(); api("/api/open", { url: a.href }).catch(() => window.open(a.href, "_blank")); });
-</script><script src="/roster.js"></script><script src="/tracks.js"></script><script src="/schedules.js"></script><script src="/career.js"></script><script src="/rookies.js"></script><script src="/sponsors.js"></script><script src="/brands.js"></script><script src="/help.js"></script></body></html>`;
+</script><script src="/music.js"></script><script src="/roster.js"></script><script src="/tracks.js"></script><script src="/schedules.js"></script><script src="/career.js"></script><script src="/rookies.js"></script><script src="/sponsors.js"></script><script src="/brands.js"></script><script src="/help.js"></script></body></html>`;
 
 // ---------------------------------------------------------------- start
 findPython();

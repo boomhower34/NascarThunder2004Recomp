@@ -24,6 +24,7 @@ import { decodePNG } from "./png-read.mjs";
 import { paintPaths, encodeFor, hdPicture, putFile } from "./paint-prep.mjs";
 import { Worker } from "node:worker_threads";
 import { installQualifying } from "./qualifying.mjs";
+import { loadCustomMusic, applyCustomMusic, MUSIC_ID_BASE } from "./custom-music.mjs";
 import { BRAND_STEP, brandSplg, brandEntry, decalBoxes, prepareLogo, makeDecal } from "./sponsor-decals.mjs";
 import { installSillySeason, repairGenerated, resetCareerTables, CONTRACTS, SPONSOR_DEALS, applyPoolRemoved } from "./silly-season.mjs";
 import { archiveSeason, resetHistoryTables } from "./career-history.mjs";
@@ -31,7 +32,7 @@ import { D3D } from "../xbox/d3d-hle.mjs";
 import { WasmJit, WasmCache } from "../cpu/wasm-jit.mjs";
 import { NullRenderer } from "../render/renderer.mjs";
 import { DSound } from "../xbox/dsound-hle.mjs";
-import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync, statSync, renameSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync, statSync, renameSync, rmSync, openSync, readSync, closeSync } from "node:fs";
 import { dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { X86 } from "../cpu/x86emu.mjs";
@@ -102,6 +103,17 @@ export class GameCode {
     this.mem = mem; this.db = db; this.config = config; this.log = log; this.state = state; this.ui = ui;
     mem.enableLow();
     this.dataDir = dataDir ?? join(dirname(exePath), "Data"); this.saveDir = saveDir ?? (process.env.NT04_SAVE || (process.env.NT04_USER ? join(process.env.NT04_USER, "save") : join(dirname(exePath), "save")));   // (NT04_USER: a launcher preset)
+    this.customMusic = loadCustomMusic(process.env.NT04_MUSIC_DIR ?? join(dirname(this.dataDir), "music"), log);
+    this.musicArchiveCount = 0;
+    if (this.customMusic.length) {
+      const bank = readdirSync(this.dataDir).find(n => n.toLowerCase() === "nmusic.dat");
+      if (!bank) throw new Error("Custom music: nmusic.dat not found.");
+      const fd = openSync(join(this.dataDir, bank), "r"), header = Buffer.alloc(16);
+      try { if (readSync(fd, header, 0, 16, 0) !== 16 || header.toString("ascii", 0, 4) !== "TERF") throw new Error("Invalid music archive."); }
+      finally { closeSync(fd); }
+      this.musicArchiveCount = header.readUInt16LE(14);
+    }
+    applyCustomMusic(this.db, this.customMusic, this.musicArchiveCount);
     const exe = readFileSync(exePath);
     const image = Buffer.alloc(0x30a000 - IMAGE_BASE); exe.copy(image, 0, 0, Math.min(exe.length, image.length));
     // The XBE header (certificate at [0x10118], title id, signature keys...) sits at the image base in the real
@@ -345,6 +357,7 @@ export class GameCode {
     });
     this.kernel();
     this.fileSystem();
+    this.customMusicHooks();
     this.databaseEngine();
     // The memory-unit library (0x110000-0x114100): each operation sets its status byte 0x22E840 to -1 and either
     // finishes at once (status 1) or queues a job with 0x110DF0(proc, param) for its worker thread (event
@@ -980,6 +993,34 @@ export class GameCode {
     for (let i = 0; i < count; i++) entries[i] = i < n ? t.entries[i] : spAt(i) ? { get size() { return sponsorCrew(i).length; } } : mineAt(i) ? { get size() { return make(mine[i - CREW_BASE]).length; } } : { size: 0 };
     return { ...t, count, entries, entry: i => i < n ? t.entry(i) : spAt(i) ? sponsorCrew(i) : mineAt(i) ? make(mine[i - CREW_BASE]) : t.entry(0) };
   }
+  customMusicHooks() {
+    if (!this.customMusic.length) return;
+    const m = this.mem, tracks = this.customMusic;
+    // The original playlist builder has a fixed 20-row scratch buffer. Its output buffer can be enlarged separately.
+    this.hooks.set(0xc4510, () => {
+      m.w8(0x2f3364, 1); m.w8(0x2d97ec, 0); m.w32(0x2d973c, this.alloc((20 + tracks.length) * 0xac));
+      m.w32(0x2d97f0, 0xffffffff); m.w32(0x2d97f4, 0xffffffff); m.w8(0x2d97f8, 0); m.w8(0x2d97ed, 0);
+      return 0xffffffff;
+    });
+    const build = c => {
+      if (c.r[0] & 255) {
+        this.nested(0xc4080);
+        const p = m.r32(0x2d973c), count = m.r32(0x2d9738);
+        for (const [i, track] of tracks.entries()) {
+          const r = p + (count + i) * 0xac;
+          m.writeBytes(r, Buffer.alloc(0xac));
+          m.w32(r, this.musicArchiveCount + i);
+          m.wstr(r + 4, track.name, 50); m.wstr(r + 0x37, "Custom music", 50); m.wstr(r + 0x6a, "Custom music", 50);
+          m.w32(r + 0xa0, MUSIC_ID_BASE + i); m.w32(r + 0xa4, 0); m.w8(r + 0xa8, 1);
+        }
+        m.w32(0x2d9738, count + tracks.length);
+        this.nested(0xc3f10);
+      }
+      return m.r32(0x2d973c);
+    };
+    this.hooks.set(0xc42a0, build);
+    this.hooks.set(0xc42b0, c => { if (c.r[0] & 255) build(c); return m.r32(0x2d9738); });
+  }
   resourceModule() {
     const m = this.mem, H = (a, f) => this.hooks.set(a, f), res = this.resources = new Map(), terfFiles = new Map();
     H(0x1189b0, () => { m.w8(0x22ee60, 1); return 0; });
@@ -989,6 +1030,13 @@ export class GameCode {
       // archives are parsed once and kept (the race weekend reopens 100-200 MB bundles; reading them again took
       // most of the loading time)
       let t = terfCache.get(path); if (!t) { try { t = parseTerf(dataBytes(path)); terfCache.set(path, t); } catch (e) { this.log(`resource ${name}: ${e.message}`); return 0; } }
+      if (/^nmusic\.dat$/i.test(name) && this.customMusic.length) {
+        const original = t, extra = this.customMusic;
+        if (original.count !== this.musicArchiveCount) throw new Error("Custom music: music archive changed during startup.");
+        t = { ...original, count: original.count + extra.length,
+          entries: [...original.entries, ...extra.map(track => ({ size: track.size, method: 0 }))],
+          entry: i => i < original.count ? original.entry(i) : extra[i - original.count].data.subarray() };
+      }
       if (/^(cardata|carresfe)\.dat$/i.test(name)) t = this.withRosterPaints(t, /^carresfe/i.test(name));
       if (/^tk_pbnr\.dat$/i.test(name)) { this.notePitBox(t); t = this.withRosterBanners(t); }
       if (/^chartex\.dat$/i.test(name)) t = this.withRosterCrews(t);   // (CARRESFE: the front end's copies, same CTIDs)
@@ -1089,6 +1137,15 @@ export class GameCode {
     // nsound.dat and then reads through the file module). The archive is already in memory here, so the file handle
     // is one of the file module's (fileSystem) backed by that buffer; compressed entries cannot be streamed this way.
     H(0x119260, c => { const h = c.arg(0), i = c.arg(1), r = entry(h, i); if (!r) return 0xf0006;
+      if (/^nmusic\.dat$/i.test(r.name) && i >= this.musicArchiveCount && this.customMusic.length) {
+        const track = this.customMusic[i - this.musicArchiveCount];
+        try {
+          r.customFiles ??= new Map();
+          if (!r.customFiles.has(i)) r.customFiles.set(i, this.fileFromBuffer(track.path, track.data));
+          if (c.arg(2)) m.w32(c.arg(2), track.size); if (c.arg(3)) m.w32(c.arg(3), 0); if (c.arg(4)) m.w32(c.arg(4), r.customFiles.get(i));
+          return 0;
+        } catch (e) { this.log(`custom music ${track.name}: ${e.message}`); return 0xf000e; }
+      }
       const e = r.t.entries[i]; if (e.method !== 0 || !r.t.buf || !this.fileFromBuffer) return 0xf000e;
       r.file ??= this.fileFromBuffer(r.name, r.t.buf);
       if (c.arg(2)) m.w32(c.arg(2), e.size); if (c.arg(3)) m.w32(c.arg(3), e.offset); if (c.arg(4)) m.w32(c.arg(4), r.file);
@@ -1186,6 +1243,7 @@ export class GameCode {
         // a saved game without the silly season's contract / prestige tables (made before they were on, or a season):
         // none from another career stay behind
         if (this.db && !/nascar\.db$/i.test(label)) { resetCareerTables(this.db, tables); resetHistoryTables(this.db, tables); }   // (only the ones the save lacks)
+        applyCustomMusic(this.db, this.customMusic, this.musicArchiveCount);
         this.state.dbLoads ??= []; this.state.dbLoads.push({ source: label, mode: c.arg(2), bytes: bytes.length, tables: n });
         if (this.db && !/nascar\.db$/i.test(label)) try { this.onSaveDb?.("load"); } catch {}   // (main.mjs: the Drivers page's snapshot)
         this.note(0x147780, `database load ${label}`);
@@ -1258,6 +1316,7 @@ export class GameCode {
       const names = []; for (let i = 0; i < 512; i++) { const v = m.r32(list + i * 4); if (v === 0xffffffff) break; names.push(tname(v)); }
       for (const n of names) { const t = fresh.get(n); if (!t) continue; const old = this.db.tables.get(n); if (old?.save !== undefined) t.save = old.save; this.db.tables.set(n, t); }
       if (/nascar\.db$/i.test(name)) for (const p of applyConfig(this.db, this.config ?? {})) this.log(`config: ${p}`);
+      applyCustomMusic(this.db, this.customMusic, this.musicArchiveCount);
       if (names.includes("DRVR")) { resetCareerTables(this.db); resetHistoryTables(this.db); }   // a new career: no contracts / prestige / history from the last one
       this.note(0x148510, `database reload ${name}: ${names.length} tables`); return 0;
     });

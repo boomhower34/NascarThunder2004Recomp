@@ -54,7 +54,7 @@ const PLAT = {
 const EXTRA = ["src/cpu/v8-tuning.mjs", "src/cpu/x86_callee_pops.json", "src/xbox/kernel_imports.csv", "src/xbox/xbe_symbols.json", "src/cpu/recomp-native.c", "src/net/relay.mjs", "python/read_textures.py", "nt04.config.example.json"];
 // never shipped: the game, what is built from its code, the player's own data, development leftovers
 const DENY = [/^default\.(xbe|exe)$/i, /^recomp(-native)?\.json$/i, /\.wasm(\.gz)?$/i, /\.node(\.gz)?$/i, /\.(dat|qkl|db|iso|xiso|bin|pth|safetensors)$/i,
-  /^launcher-settings\.json$/i, /^(Data|save|roster|presets|textures|models|captures|drivers|jit-cache|exports|nr2003tracks|_to_delete|_profiles_from_the_bug|__pycache__)\//i];
+  /^launcher-settings\.json$/i, /^(Data|save|roster|presets|music|textures|models|captures|drivers|jit-cache|exports|nr2003tracks|_to_delete|_profiles_from_the_bug|__pycache__)\//i];
 // files the code creates at run time (the player's settings and data, the game code built on their machine): the
 // search finds them because the code names them, but they are never shipped
 const CREATED = new Set(["track.json", "index.json", "sponsors.json", "roster.json", "recomp.json", "recomp-native.json", "launcher-settings.json"]);

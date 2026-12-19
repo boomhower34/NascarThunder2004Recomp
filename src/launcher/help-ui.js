@@ -25,6 +25,9 @@
         <li><b>Online</b>: see <a href="#" data-topic="online">Online races</a>.</li>
         <li>The log box under the buttons shows what the game is doing. It's useful if something goes wrong.</li>
       </ul>` },
+    { id: "music", title: "Custom music", tags: "music mp3 soundtrack playlist songs audio", body: `
+      <p>The ${go("music")} prepares MP3s for the game's soundtrack and shares them across presets. Add up to 100 tracks, each at most 20 minutes; restart the game after changing the library. Custom tracks are always included regardless of the game's playlist settings.</p>
+      <p>Click the right stick (R3) to skip the current game soundtrack track when a playlist is playing. If R3 is also assigned to the leaderboard, the same press cycles the leaderboard tabs when they are visible.</p>` },
     { id: "controls", title: "Controls and game window keys", tags: "keyboard keys controller gamepad pad wheel f3 f4 f6 f9 f11 full screen mute", body: `
       <h4>Keyboard (default)</h4>
       <table><tbody>
