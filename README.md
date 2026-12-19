@@ -40,6 +40,9 @@ The launcher's **Help** tab covers everything else: controls, graphics options, 
   included regardless of the game's playlist settings. Click the right stick (R3) to skip a track; if R3 is assigned
   to the leaderboard, it also cycles the visible leaderboard tabs.
 - **Also:** unlock everything, online races, a live leaderboard, steering wheel support, render scale /
+- **Also:** the **Unlucky Day** cheat (every driver in a race becomes your rival) and **Lucky Day** (every driver
+  becomes your ally), unlock everything, online races,
+  a live leaderboard, steering wheel support, render scale /
   antialiasing / texture filtering, and AI picture upscaling.
 
 ## How it works

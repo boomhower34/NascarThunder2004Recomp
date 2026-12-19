@@ -63,10 +63,35 @@ const STUBS = {
   0x127cf0: "graphics: flush", 0x733b0: "movie: stop",
 };
 
+// Save dialogs use format strings in the executable, rather than UIStudio's screen string table.
+const SAVE_DIALOG_TEXT = [
+  [0x203ab8, "Your Xbox doesn't"], [0x203ce8, "|^Continue|Go to the Xbox Dashboard"],
+  [0x203d10, "The %s in %s is unusable."], [0x20413c, "Deleting %s from %s."],
+  [0x2041c8, "Saving %s to %s."], [0x204254, "Loading %s from %s."], [0x2042ec, "Checking %s."],
+];
+
+function patchSaveDialogText(mem, log) {
+  for (const [addr, prefix] of SAVE_DIALOG_TEXT) {
+    const original = mem.cstr(addr);
+    if (!original.startsWith(prefix) || !/\bXbox\b/i.test(original)) {
+      log(`save dialog text: unexpected string at 0x${addr.toString(16)}; not patched`);
+      continue;
+    }
+    const text = original.replace(/\bXbox(?:\s+(?:Console|System))?\b/gi, "PC");
+    mem.wstr(addr, text, original.length);
+  }
+}
+
 // Rows of the constants block's id-keyed tables (0x5E0E0): one per track (TRID), race (RAID) or home track (TPHD) of
 // the shipped game. The game indexes them by id at fixed offsets; added tracks' ids are mapped to their base's
 // (CNST_ID_MAP, set by gamecode from config.addedTracks).
 export const CNST_ID_ROWS = { AICA: 65, ZBIA: 65, AIFW: 80, AITW: 80, AIWS: 80, PTRF: 80, PTSF: 48 };
+
+function readsRelationshipTable(ast) {
+  if (ast.kind === "createCursor") return readsRelationshipTable(ast.select);
+  if (ast.kind !== "select") return false;
+  return [ast.from, ...ast.joins.map(join => join.table)].some(table => table === "APRP" || table === "AIRP");
+}
 
 export class GameCode {
   constructor(mem, { exePath, db, log = () => {}, state = {}, ui = null, dataDir = null, saveDir = null, config = null, flow = false, seed = null }) {
@@ -97,6 +122,7 @@ export class GameCode {
     if (xbe) { const x = readFileSync(xbe), hdr = x.readUInt32LE(0x108) || 0x1000; x.copy(image, 0, 0, Math.min(hdr, 0x1000, x.length)); }
     else log("default.xbe not found: XBE header (certificate) missing");
     mem.map(IMAGE_BASE, image);
+    patchSaveDialogText(mem, log);
     // one heap for everything the game allocates, placed where Xbox physical memory is (below 0x10000000: D3D keeps
     // physical addresses masked to 28 bits and reads them back at | 0x80000000, mirrored in d3d-hle.mjs); (the Xbox has 64 MB; the race loads whole archives' entries): a
     // 16-byte header before each block holds its size, freed blocks go to per-size free lists and are reused
@@ -1940,6 +1966,7 @@ export class GameCode {
     }
     const ast = info.ast; let res, count = 0, found = true;
     try {
+      if (readsRelationshipTable(ast)) this.onBeforeRelationshipRead?.();
       if (ast.kind === "createCursor") {
         const at = vals[ast.cursorParam]; vals[ast.cursorParam] = null;
         res = this.db.exec(ast, vals, { reversedNames: true });
