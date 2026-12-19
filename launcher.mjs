@@ -147,9 +147,7 @@ function startGame() {
   const s = settings.game, netArgs = s.net === "host" ? ["--net-host"] : s.net === "join" && s.netAddress ? ["--net-join", s.netAddress] : [];
   if (netArgs.length) netArgs.push("--net-port", String(s.netPort | 0 || 27104), ...(s.netName ? ["--net-name", s.netName] : []), ...(s.netRelay ? ["--net-relay", s.netRelay] : []));
   const p = spawn(process.execPath, [join(here, "src/main.mjs"), DATA, "--port", String(port), "--boot", boot, ...netArgs], { cwd: here, windowsHide: false,   // (not hidden: the game's window would be too)
-   
-    env: { ...process.env, NT04_MUSIC_DIR: join(here, "music"), ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
-    env: { ...process.env, ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), NT04_UNLUCKY_DAY: s.unluckyDay && !s.luckyDay ? "1" : "0", NT04_LUCKY_DAY: s.luckyDay ? "1" : "0", ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
+    env: { ...process.env, NT04_MUSIC_DIR: join(here, "music"), ...(presetMeta(active())?.unlockAll ? { NT04_UNLOCK_ALL: "1" } : {}), NT04_UNLUCKY_DAY: s.unluckyDay && !s.luckyDay ? "1" : "0", NT04_LUCKY_DAY: s.luckyDay ? "1" : "0", ...(+s.fadeScale > 0 && +s.fadeScale !== 1 ? { NT04_FADE_SCALE: String(s.fadeScale) } : {}), ...(s.collect ? { NT04_DUMP_TEXTURES: join(EXPORTS, "game") } : {}), ...(active() !== "default" ? { NT04_USER: presetDir(active()) } : {}) } });   // (gamecode unlockAllHook; presets)
   game = { running: true, port, log, proc: p, ready: false, code: null };
   const g = game, onData = d => { const s = d.toString(); g.log.push(s); if (/game window: OpenGL/.test(s)) g.ready = true; if (/game window: could not open/.test(s)) g.failed = true; };
   p.stdout.on("data", onData); p.stderr.on("data", onData);
@@ -390,8 +388,7 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
 @media (max-width:600px){header,nav,main{padding-left:16px;padding-right:16px}}
 </style></head><body>
 <header><div><h1>NASCAR <b>Thunder</b> 2004</h1><div class="sub">Launcher</div></div><div class="pbar"><label>Preset <select id="psel"></select></label><a href="#" id="pmanage">manage</a></div></header>
-<nav><button data-tab="play" class="on">Play</button><button data-tab="music">Music</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
-<nav><button data-tab="play" class="on">Play</button><button data-tab="cheat">Cheat</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
+<nav><button data-tab="play" class="on">Play</button><button data-tab="music">Music</button><button data-tab="cheat">Cheat</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex">Textures</button><button data-tab="ovr">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
 <main>
 <section id="play" class="on">
   <div class="card"><h2>Game</h2>
@@ -401,7 +398,7 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
       <label>Start at <select id="gboot"><option value="flow">Intro (normal)</option><option value="title">Title screen (skips the intro movies)</option><option value="menu">Main menu (skips the intro and title)</option></select></label>
       <label title="How far away the catch fence and other fading track details are drawn (the game fades them out ahead of you)">Catch fence distance <select id="gfade"><option value="1">1x (the game's)</option><option value="1.5">1.5x</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
       <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="gunlock"> Unlock everything</label>
-      <label style="flex-direction:row;align-items:center;gap:8px" title="Saves every car, track, crew and sky texture the game shows (once) to exports/game, so the Textures tab can upscale them. Play a race at each track you want, then turn it off."><input type="checkbox" id="gcollect"> Collect the game's 3D textures (for upscaling)</label>
+      <label style="flex-direction:row;align-items:center;gap:8px" title="Saves every car, track, crew and sky texture the game shows (once) to exports/game, so the Textures tab can upscale them. Play a race at each track you want, then turn it off."><input type="checkbox" id="gcollect"> Collect the game's 3D textures (for upscaling)</label></div>
     <p class="hint" id="gunlockhint" style="display:none;margin:6px 0 0">Every Thunder Plate goes to all four profiles when the game starts: all cars and drivers, the locked races and tracks (night, infield, fantasy, All-Star, Shootout), Create-A-Car templates and paints, every sponsor level and the extras. A profile saved while this is on keeps them after you turn it off.</p>
     <div class="row" style="margin-top:12px"><label>Online <select id="gnet"><option value="off">Off (single player)</option><option value="host">Host a race</option><option value="join">Join a race</option></select></label>
       <label>Your name <input id="gnetname" maxlength="24" placeholder="Player"></label>
@@ -421,6 +418,8 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
     <div class="row" style="margin-top:12px"><label>Add MP3 files <input id="musicFiles" type="file" accept=".mp3,audio/mpeg" multiple></label></div>
     <p id="musicStatus" class="hint" role="status"></p>
     <ul id="musicList"></ul>
+  </div>
+</section>
 <section id="cheat">
   <div class="card"><h2>Unlucky Day</h2>
     <label style="display:flex;align-items:center;gap:8px;color:var(--text)"><input type="checkbox" id="cunlucky"> Make every other driver in the race a rival</label>
