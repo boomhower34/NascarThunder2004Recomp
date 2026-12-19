@@ -33,7 +33,7 @@ import { createTracks } from "./src/launcher/tracks-server.mjs";
 import { createSchedules } from "./src/launcher/schedules-server.mjs";
 import { createCareer } from "./src/launcher/career-server.mjs";
 import { createSponsors } from "./src/launcher/sponsors-server.mjs";
-import { achievementList } from "./src/game/achievements.mjs";
+import { achievementList, resetAchievements } from "./src/game/achievements.mjs";
 import { createMusic } from "./src/launcher/music-server.mjs";
 import { findTools, buildKind, nativeName } from "./src/cpu/recomp.mjs";
 import { openAppWindow, localUrl } from "./src/launcher/app-window.mjs";
@@ -300,6 +300,10 @@ const server = http.createServer(async (req, res) => {
       const log = which === "game" ? game?.log : job?.log; return json(res, 200, log ? logView(log, since) : { lines: [], next: 0 });
     }
     if (req.method === "GET" && p === "/api/achievements") return json(res, 200, achievementList(join(presetDir(active()), "save")));
+    if (req.method === "POST" && p === "/api/achievements/reset") {
+      if (game?.running) throw new Error("Stop the game before resetting achievements.");
+      return json(res, 200, { ok: true, reset: resetAchievements(join(presetDir(active()), "save")) });
+    }
     if (req.method === "POST" && p === "/api/settings") { const b = await body(req); for (const k of Object.keys(DEFAULTS)) if (b[k]) settings[k] = { ...settings[k], ...b[k] }; saveSettings(); return json(res, 200, { ok: true }); }
     if (p === "/api/career-money" && req.method === "GET") return json(res, 200, await requestCareerMoney());
     if (p === "/api/career-money" && req.method === "POST") {
@@ -534,8 +538,8 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
     <p class="hint">Captures (F9 with <code>?capture=1</code>) can be viewed at <a id="greplay" href="#" target="_blank">/replay</a> while the game runs.</p></details>
 </section>
 <section id="achievements">
-  <div class="card"><div class="row"><h2>Achievements</h2><button class="btn" id="achRefresh">Refresh</button></div>
-    <p class="hint">Progress belongs to this preset. Unlocks are recorded while playing with this version.</p>
+  <div class="card"><div class="row"><h2>Achievements</h2><button class="btn" id="achRefresh">Refresh</button><button class="btn danger" id="achReset">Reset unlocked</button></div>
+    <p class="hint">Progress belongs to this preset. Unlocks are recorded while playing with this version. Stop the game before resetting.</p>
     <div id="achList" aria-live="polite"></div></div>
 </section>
 <section id="music">
@@ -650,6 +654,7 @@ async function showAchievements() {
   const list = $("achList"); list.textContent = "Loading...";
   try {
     const entries = await api("/api/achievements"); list.replaceChildren();
+    $("achReset").disabled = !entries.some(a => a.unlockedAt);
     for (const a of entries) {
       const card = document.createElement("div"), title = document.createElement("h3"), desc = document.createElement("p"), status = document.createElement("span");
       card.className = "pcard"; card.style.marginTop = "10px"; title.textContent = a.title; desc.textContent = a.description;
@@ -659,6 +664,10 @@ async function showAchievements() {
   } catch (e) { list.textContent = "Could not load achievements: " + e.message; }
 }
 $("achRefresh").onclick = showAchievements;
+$("achReset").onclick = async () => {
+  if (!confirm("Reset all unlocked achievements for this preset? This cannot be undone.")) return;
+  try { await api("/api/achievements/reset", {}); await showAchievements(); } catch (e) { say(e); }
+};
 // Career stats tab: the Drivers page and the silly season report (the same pages as the game page's), embedded
 let csPage = "drivers"; try { csPage = localStorage.getItem("csPage") || "drivers"; } catch {}
 const CS_HINT = { drivers: "Every driver's ratings, track skills, this season's stats and career totals. Live while the game runs a season or career; otherwise as your season or career was when last loaded or saved.",
