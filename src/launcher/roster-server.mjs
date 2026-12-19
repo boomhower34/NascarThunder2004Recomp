@@ -118,6 +118,7 @@ export function createRoster({ here, data, user = here }) {   // (user: the pres
     const allDr = new Set(base().tables.get("DRVR").rows.map(r => r.DRID)), allCar = new Set(cars.map(r => r.CRID));
     const d = {
       id: old?.id ?? next(IDS.driver, new Set([...allDr, ...used(x => x.id)])),
+      ...(old?.silentName ? { silentName: true } : {}),
       first: s(input.first, 13), last: s(input.last, 13) || "Driver", city: s(input.city, 18), state: s(input.state, 2).toUpperCase(),
       born: { year: int(input.born?.year, 1900, 2100, 1980), month: int(input.born?.month, 1, 12, 1), day: int(input.born?.day, 1, 31, 1) },
       rookieYear: int(input.rookieYear, 1900, 2100, 2000),

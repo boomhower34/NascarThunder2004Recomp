@@ -146,6 +146,11 @@
       ratings: { ...tpl0.ratings }, trackSkills: { ...tpl0.trackSkills }, template: tpl0.crid,
       car: { number: tpl0.number, team: tpl0.team, make: tpl0.make, class: 1 }, paint: "copy", numberStyle: { font: "sans", fill: "#ffffff", outline: "#c00000", italic: true },
       numberPic: "auto", pitSign: "copy", pitText: "", colors: { ...(tpl0.colors ?? {}) }, files: {} };
+    cur.city ??= tpl0.city ?? ""; cur.state ??= tpl0.state ?? "";
+    cur.born ??= { ...tpl0.born }; cur.rookieYear ??= tpl0.rookieYear;
+    cur.ratings ??= { ...tpl0.ratings }; cur.trackSkills ??= { ...tpl0.trackSkills };
+    cur.car.team ??= tpl0.team;
+    cur.numberStyle ??= { font: "sans", fill: "#ffffff", outline: "#c00000", italic: true };
     cur.colors ??= { ...(tpl0.colors ?? {}) }; cur.numberPic ??= "auto"; cur.pitSign ??= "copy";
     root.querySelectorAll(".rcard").forEach(c => c.classList.toggle("on", !!d && !game && +c.dataset.id === d.id));
     const e = $("#rEdit"); e.style.display = "";

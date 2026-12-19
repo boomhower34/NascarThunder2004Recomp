@@ -14,7 +14,7 @@
 
 import { dataBytes } from "./file-bytes.mjs";
 import "../cpu/v8-tuning.mjs";        // same V8 flags for every entry point (V8 rejects a code cache made under other flags)
-import { applyConfig, reapplyRoster, reapplyBrands, rosterPaints, rosterCarPaints, ROOKIE_STRIPE_BASE, PAINT_BASE, rosterBanners, BANNER_BASE, rosterCrews, CREW_BASE, rosterPitBoxes,
+import { applyConfig, reapplyRoster, reapplyBrands, unlockRosterCars, rosterPaints, rosterCarPaints, ROOKIE_STRIPE_BASE, PAINT_BASE, rosterBanners, BANNER_BASE, rosterCrews, CREW_BASE, rosterPitBoxes,
   sponsorStarts, sponsorOriginal, SPONSOR_START_BASE, SPONSOR_DEAL_BASE, SPONSOR_DEAL_SLOTS, SPONSOR_CREW_BASE } from "./nt04-config.mjs";
 import { loadFonts, drawNumber, spotsFor } from "./number-paint.mjs";
 import { decodeMMAP, paintSig, encodePNG } from "./mmap-tex.mjs";
@@ -1237,6 +1237,7 @@ export class GameCode {
         else if (this.db && this.config?.roster) for (const p of reapplyRoster(this.db, this.config, tables)) this.log(`config: ${p}`);
         if (this.db && !/nascar\.db$/i.test(label)) reapplyBrands(this.db, this.config, tables);   // (a save made before a sponsor was added)
         if (this.db && !/nascar\.db$/i.test(label) && tables.has("DRVR")) applyPoolRemoved(this.db, this.config?.poolRemoved);   // (the Career tab's list as it is now)
+        if (this.db && this.config?.roster && tables.has("ULDR")) unlockRosterCars(this.db, this.config.roster);
         if (this.unlockFill && !/nascar\.db$/i.test(label) && (tables.has("ULCD") || tables.has("ULDR"))) { this.unlockFill(); this.nested(0x16840); }   // (a profile save: everything unlocked again)
         // a saved career's generated prospects: their track skills (DSKL is not in saves) made again
         if (this.db && this.config?.sillySeason?.enabled && !/nascar\.db$/i.test(label)) repairGenerated(this.db);
