@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { Script } from "node:vm";
 
 test("launcher starts and serves separate Music and Cheat tabs", { timeout: 90000 }, async t => {
   const reservation = createServer();
@@ -26,9 +27,24 @@ test("launcher starts and serves separate Music and Cheat tabs", { timeout: 9000
   const response = await fetch(`http://127.0.0.1:${port}/`);
   assert.equal(response.status, 200);
   const page = await response.text();
+  const script = page.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(script);
+  assert.doesNotThrow(() => new Script(script[1]));
   const nav = page.match(/<nav>[\s\S]*?<\/nav>/g);
   assert.equal(nav?.length, 1);
   assert.match(nav[0], /data-tab="music"/);
   assert.match(nav[0], /data-tab="cheat"/);
   assert.match(page, /<section id="music">[\s\S]*?<ul id="musicList"><\/ul>\s*<\/div>\s*<\/section>\s*<section id="cheat">/);
+  assert.match(page, /id="cmoneyAdd"/);
+  assert.match(page, /id="cmoneyRemove"/);
+  const unavailable = await fetch(`http://127.0.0.1:${port}/api/career-money`);
+  assert.equal(unavailable.status, 400);
+  assert.match((await unavailable.json()).error, /Start the game/);
+  for (const body of [{ action: "add", amount: 0 }, { action: "remove", amount: 1.5 }, { action: "set", amount: 5 }]) {
+    const invalid = await fetch(`http://127.0.0.1:${port}/api/career-money`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    assert.equal(invalid.status, 400);
+    assert.match((await invalid.json()).error, /whole-dollar amount/);
+  }
 });

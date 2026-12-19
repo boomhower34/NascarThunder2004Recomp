@@ -15,7 +15,7 @@
         <li>Change whatever you like in the other tabs and save each card.</li>
         <li>On the ${go("play")}, press <b>Start game</b>. The game opens in its own window (${k("F11")} or ${k("Alt")}+${k("Enter")}: full screen).</li>
       </ol>
-      <p><b>Changes need a restart:</b> stop the game and start it again after saving anything in the launcher.</p>
+      <p><b>Changes need a restart:</b> stop the game and start it again after saving launcher settings. Career money is changed while the game is running.</p>
       <h4>Play tab options</h4>
       <ul>
         <li><b>Port</b>: the local web port of the game's tool pages (controls, drivers, season history). Change it only if another program already uses it.</li>
@@ -25,6 +25,8 @@
         <li><b>Online</b>: see <a href="#" data-topic="online">Online races</a>.</li>
         <li>The log box under the buttons shows what the game is doing. It's useful if something goes wrong.</li>
       </ul>` },
+    { id: "career-money", title: "Career money", tags: "cheat money career cash bank add remove", body: `
+      <p>Start the game and open the career's main menu. On the ${go("cheat")}, enter an amount and choose Add money or Remove money. The change applies to the loaded career; save it in the game to keep it. Leave and return to the career menu to refresh the bank display.</p>` },
     { id: "music", title: "Custom music", tags: "music mp3 soundtrack playlist songs audio", body: `
       <p>The ${go("music")} prepares MP3s for the game's soundtrack and shares them across presets. Add up to 100 tracks, each at most 20 minutes; restart the game after changing the library. Custom tracks are always included regardless of the game's playlist settings.</p>
       <p>Click the right stick (R3) to skip the current game soundtrack track when a playlist is playing. If R3 is also assigned to the leaderboard, the same press cycles the leaderboard tabs when they are visible.</p>` },
