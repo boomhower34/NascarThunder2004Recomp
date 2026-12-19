@@ -1,0 +1,1645 @@
+{
+  "version": 1,
+  "drivers": [],
+  "removed": [],
+  "gameDrivers": [
+    {
+      "crid": 88,
+      "drid": 97,
+      "id": 97,
+      "first": "Kitt",
+      "last": "Paint",
+      "city": "New Orleans",
+      "state": "LA",
+      "born": {
+        "year": 1973,
+        "month": 6,
+        "day": 11
+      },
+      "rookieYear": 2002,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 65,
+        "aggression": 50,
+        "durability": 50
+      },
+      "trackSkills": {
+        "0": 60,
+        "1": 60,
+        "2": 75,
+        "3": 60
+      },
+      "template": 88,
+      "poid": 0,
+      "portrait": true,
+      "car": {
+        "crid": 88,
+        "number": 165,
+        "make": 0,
+        "class": 4
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 165,
+        "cnid": 0,
+        "nsid": 999,
+        "ssid": 60,
+        "poid": 20,
+        "pbnr": 45,
+        "ptex": 0,
+        "rows": {
+          "155": [
+            45,
+            0,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "crid": 116,
+      "drid": 120,
+      "id": 120,
+      "first": "Dale",
+      "last": "Earnhardt",
+      "city": "Kannapolis",
+      "state": "NC",
+      "born": {
+        "year": 1951,
+        "month": 4,
+        "day": 29
+      },
+      "rookieYear": 1979,
+      "ratings": {
+        "speed": 99,
+        "control": 97,
+        "defense": 95,
+        "aggression": 98,
+        "durability": 99
+      },
+      "trackSkills": {},
+      "template": 116,
+      "poid": 100,
+      "portrait": true,
+      "car": {
+        "crid": 116,
+        "number": 3,
+        "make": 0,
+        "class": 0
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 3,
+        "cnid": 4,
+        "nsid": 3,
+        "ssid": 12,
+        "poid": 0,
+        "pbnr": 121,
+        "ptex": 4,
+        "rows": {
+          "8": [
+            3,
+            4,
+            4
+          ],
+          "9": [
+            3,
+            4,
+            4
+          ],
+          "318": [
+            3,
+            4,
+            4
+          ],
+          "319": [
+            121,
+            4,
+            4
+          ],
+          "327": [
+            3,
+            4,
+            4
+          ],
+          "328": [
+            3,
+            4,
+            4
+          ],
+          "329": [
+            3,
+            4,
+            4
+          ],
+          "330": [
+            3,
+            4,
+            4
+          ]
+        }
+      }
+    },
+    {
+      "crid": 98,
+      "drid": 104,
+      "id": 104,
+      "first": "Cale",
+      "last": "Yarborough",
+      "city": "Timmonsville",
+      "state": "SC",
+      "born": {
+        "year": 1939,
+        "month": 3,
+        "day": 27
+      },
+      "rookieYear": 1959,
+      "ratings": {
+        "speed": 95,
+        "control": 94,
+        "defense": 90,
+        "aggression": 96,
+        "durability": 93
+      },
+      "trackSkills": {},
+      "template": 98,
+      "poid": 101,
+      "portrait": true,
+      "car": {
+        "crid": 98,
+        "number": 28,
+        "make": 2,
+        "class": 0
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 28,
+        "cnid": 79,
+        "nsid": 28,
+        "ssid": 999,
+        "poid": 0,
+        "pbnr": 43,
+        "ptex": 0,
+        "rows": {
+          "206": [
+            43,
+            0,
+            79
+          ]
+        }
+      }
+    },
+    {
+      "crid": 182,
+      "drid": 136,
+      "id": 136,
+      "first": "Coy",
+      "last": "Gibbs",
+      "city": "Huntersville",
+      "state": "NC",
+      "born": {
+        "year": 1972,
+        "month": 12,
+        "day": 9
+      },
+      "rookieYear": 2003,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 60,
+        "aggression": 60,
+        "durability": 60
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 182,
+      "poid": 102,
+      "portrait": true,
+      "car": {
+        "crid": 182,
+        "number": 18,
+        "make": 0,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 18,
+        "cnid": 109,
+        "nsid": 18,
+        "ssid": 296,
+        "poid": 0,
+        "pbnr": 106,
+        "ptex": 0,
+        "rows": {
+          "226": [
+            106,
+            0,
+            109
+          ]
+        }
+      }
+    },
+    {
+      "crid": 185,
+      "drid": 139,
+      "id": 139,
+      "first": "David",
+      "last": "Green",
+      "city": "Owensboro",
+      "state": "KY",
+      "born": {
+        "year": 1974,
+        "month": 10,
+        "day": 10
+      },
+      "rookieYear": 2003,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 60,
+        "aggression": 60,
+        "durability": 60
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 185,
+      "poid": 103,
+      "portrait": true,
+      "car": {
+        "crid": 185,
+        "number": 37,
+        "make": 3,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 37,
+        "cnid": 112,
+        "nsid": 37,
+        "ssid": 277,
+        "poid": 0,
+        "pbnr": 109,
+        "ptex": 0,
+        "rows": {
+          "229": [
+            109,
+            0,
+            112
+          ]
+        }
+      }
+    },
+    {
+      "crid": 200,
+      "drid": 163,
+      "id": 163,
+      "first": "Hermie",
+      "last": "Sadler",
+      "city": "Emporia",
+      "state": "VA",
+      "born": {
+        "year": 1969,
+        "month": 4,
+        "day": 24
+      },
+      "rookieYear": 2002,
+      "ratings": {
+        "speed": 70,
+        "control": 65,
+        "defense": 65,
+        "aggression": 65,
+        "durability": 65
+      },
+      "trackSkills": {
+        "0": 60,
+        "1": 75,
+        "2": 60,
+        "3": 60
+      },
+      "template": 200,
+      "poid": 104,
+      "portrait": true,
+      "car": {
+        "crid": 200,
+        "number": 2,
+        "make": 3,
+        "class": 2
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 2,
+        "cnid": 102,
+        "nsid": 202,
+        "ssid": 999,
+        "poid": 0,
+        "pbnr": 99,
+        "ptex": 0,
+        "rows": {
+          "219": [
+            99,
+            0,
+            102
+          ]
+        }
+      }
+    },
+    {
+      "crid": 179,
+      "drid": 133,
+      "id": 133,
+      "first": "Jeff",
+      "last": "Burton",
+      "city": "South Boston",
+      "state": "VA",
+      "born": {
+        "year": 1967,
+        "month": 6,
+        "day": 29
+      },
+      "rookieYear": 1994,
+      "ratings": {
+        "speed": 75,
+        "control": 65,
+        "defense": 65,
+        "aggression": 65,
+        "durability": 65
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 179,
+      "poid": 105,
+      "portrait": true,
+      "car": {
+        "crid": 179,
+        "number": 9,
+        "make": 2,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 9,
+        "cnid": 106,
+        "nsid": 9,
+        "ssid": 999,
+        "poid": 0,
+        "pbnr": 103,
+        "ptex": 0,
+        "rows": {
+          "223": [
+            103,
+            0,
+            106
+          ]
+        }
+      }
+    },
+    {
+      "crid": 172,
+      "drid": 126,
+      "id": 126,
+      "first": "Kevin",
+      "last": "Grubb",
+      "city": "Mechanicsville",
+      "state": "VA",
+      "born": {
+        "year": 1978,
+        "month": 4,
+        "day": 19
+      },
+      "rookieYear": 2003,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 60,
+        "aggression": 60,
+        "durability": 60
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 172,
+      "poid": 106,
+      "portrait": true,
+      "car": {
+        "crid": 172,
+        "number": 26,
+        "make": 1,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 26,
+        "cnid": 99,
+        "nsid": 22,
+        "ssid": 251,
+        "poid": 0,
+        "pbnr": 96,
+        "ptex": 0,
+        "rows": {
+          "216": [
+            96,
+            0,
+            99
+          ]
+        }
+      }
+    },
+    {
+      "crid": 171,
+      "drid": 125,
+      "id": 125,
+      "first": "Kevin",
+      "last": "Harvick",
+      "city": "Bakersfield",
+      "state": "CA",
+      "born": {
+        "year": 1975,
+        "month": 12,
+        "day": 8
+      },
+      "rookieYear": 2001,
+      "ratings": {
+        "speed": 80,
+        "control": 70,
+        "defense": 70,
+        "aggression": 75,
+        "durability": 75
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 171,
+      "poid": 107,
+      "portrait": true,
+      "car": {
+        "crid": 171,
+        "number": 21,
+        "make": 0,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 21,
+        "cnid": 98,
+        "nsid": 21,
+        "ssid": 250,
+        "poid": 0,
+        "pbnr": 95,
+        "ptex": 0,
+        "rows": {
+          "215": [
+            95,
+            0,
+            98
+          ]
+        }
+      }
+    },
+    {
+      "crid": 178,
+      "drid": 132,
+      "id": 132,
+      "first": "Michael",
+      "last": "Waltrip",
+      "city": "Owensboro",
+      "state": "KY",
+      "born": {
+        "year": 1963,
+        "month": 4,
+        "day": 30
+      },
+      "rookieYear": 1986,
+      "ratings": {
+        "speed": 80,
+        "control": 75,
+        "defense": 70,
+        "aggression": 75,
+        "durability": 75
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 178,
+      "poid": 108,
+      "portrait": true,
+      "car": {
+        "crid": 178,
+        "number": 99,
+        "make": 0,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 99,
+        "cnid": 105,
+        "nsid": 99,
+        "ssid": 244,
+        "poid": 0,
+        "pbnr": 102,
+        "ptex": 0,
+        "rows": {
+          "222": [
+            102,
+            0,
+            105
+          ]
+        }
+      }
+    },
+    {
+      "crid": 170,
+      "drid": 124,
+      "id": 124,
+      "first": "Mike",
+      "last": "Bliss",
+      "city": "Milwaukie",
+      "state": "OR",
+      "born": {
+        "year": 1965,
+        "month": 4,
+        "day": 5
+      },
+      "rookieYear": 2003,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 60,
+        "aggression": 60,
+        "durability": 60
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 170,
+      "poid": 109,
+      "portrait": true,
+      "car": {
+        "crid": 170,
+        "number": 20,
+        "make": 0,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 20,
+        "cnid": 97,
+        "nsid": 20,
+        "ssid": 220,
+        "poid": 0,
+        "pbnr": 94,
+        "ptex": 0,
+        "rows": {
+          "214": [
+            94,
+            0,
+            97
+          ]
+        }
+      }
+    },
+    {
+      "crid": 25,
+      "drid": 25,
+      "id": 25,
+      "first": "Richard",
+      "last": "Petty",
+      "city": "Level Cross",
+      "state": "NC",
+      "born": {
+        "year": 1937,
+        "month": 7,
+        "day": 2
+      },
+      "rookieYear": 1959,
+      "ratings": {
+        "speed": 99,
+        "control": 97,
+        "defense": 95,
+        "aggression": 98,
+        "durability": 99
+      },
+      "trackSkills": {
+        "0": 90,
+        "1": 90,
+        "2": 90,
+        "3": 90
+      },
+      "template": 25,
+      "poid": 110,
+      "portrait": true,
+      "car": {
+        "crid": 25,
+        "number": 43,
+        "make": 1,
+        "class": 0
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 43,
+        "cnid": 17,
+        "nsid": 43,
+        "ssid": 40,
+        "poid": 0,
+        "pbnr": 30,
+        "ptex": 31,
+        "rows": {
+          "128": [
+            30,
+            31,
+            17
+          ],
+          "129": [
+            90,
+            31,
+            17
+          ]
+        }
+      }
+    },
+    {
+      "crid": 167,
+      "drid": 121,
+      "id": 121,
+      "first": "Ron",
+      "last": "Hornaday",
+      "city": "Palmdale",
+      "state": "CA",
+      "born": {
+        "year": 1958,
+        "month": 6,
+        "day": 20
+      },
+      "rookieYear": 2001,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 70,
+        "aggression": 70,
+        "durability": 60
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 167,
+      "poid": 111,
+      "portrait": true,
+      "car": {
+        "crid": 167,
+        "number": 2,
+        "make": 0,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 2,
+        "cnid": 94,
+        "nsid": 2,
+        "ssid": 280,
+        "poid": 0,
+        "pbnr": 91,
+        "ptex": 0,
+        "rows": {
+          "209": [
+            91,
+            0,
+            94
+          ]
+        }
+      }
+    },
+    {
+      "crid": 180,
+      "drid": 134,
+      "id": 134,
+      "first": "Stanton",
+      "last": "Barrett",
+      "city": "Bishop",
+      "state": "CA",
+      "born": {
+        "year": 1974,
+        "month": 10,
+        "day": 10
+      },
+      "rookieYear": 2003,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 60,
+        "aggression": 60,
+        "durability": 60
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 180,
+      "poid": 112,
+      "portrait": true,
+      "car": {
+        "crid": 180,
+        "number": 60,
+        "make": 2,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 60,
+        "cnid": 107,
+        "nsid": 60,
+        "ssid": 295,
+        "poid": 0,
+        "pbnr": 104,
+        "ptex": 0,
+        "rows": {
+          "224": [
+            104,
+            0,
+            107
+          ]
+        }
+      }
+    },
+    {
+      "crid": 173,
+      "drid": 127,
+      "id": 127,
+      "first": "Tina",
+      "last": "Gordon",
+      "city": "Cedar Bluff",
+      "state": "AL",
+      "born": {
+        "year": 1969,
+        "month": 3,
+        "day": 14
+      },
+      "rookieYear": 2003,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 60,
+        "aggression": 60,
+        "durability": 60
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 173,
+      "poid": 113,
+      "portrait": true,
+      "car": {
+        "crid": 173,
+        "number": 22,
+        "make": 0,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 22,
+        "cnid": 100,
+        "nsid": 22,
+        "ssid": 999,
+        "poid": 0,
+        "pbnr": 107,
+        "ptex": 0,
+        "rows": {
+          "217": [
+            107,
+            0,
+            100
+          ]
+        }
+      }
+    },
+    {
+      "crid": 93,
+      "drid": 99,
+      "id": 99,
+      "first": "Junior",
+      "last": "Johnson",
+      "city": "Ronda",
+      "state": "NC",
+      "born": {
+        "year": 1931,
+        "month": 6,
+        "day": 28
+      },
+      "rookieYear": 1959,
+      "ratings": {
+        "speed": 90,
+        "control": 91,
+        "defense": 89,
+        "aggression": 94,
+        "durability": 83
+      },
+      "trackSkills": {
+        "0": 60,
+        "1": 60,
+        "2": 60,
+        "3": 60
+      },
+      "template": 93,
+      "poid": 114,
+      "portrait": true,
+      "car": {
+        "crid": 93,
+        "number": 3,
+        "make": 0,
+        "class": 0
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 3,
+        "cnid": 81,
+        "nsid": 3,
+        "ssid": 999,
+        "poid": 0,
+        "pbnr": 36,
+        "ptex": 0,
+        "rows": {
+          "201": [
+            36,
+            0,
+            81
+          ]
+        }
+      }
+    },
+    {
+      "crid": 95,
+      "drid": 101,
+      "id": 101,
+      "first": "Tiny",
+      "last": "Lund",
+      "city": "Cross",
+      "state": "SC",
+      "born": {
+        "year": 1936,
+        "month": 3,
+        "day": 3
+      },
+      "rookieYear": 1959,
+      "ratings": {
+        "speed": 86,
+        "control": 86,
+        "defense": 83,
+        "aggression": 88,
+        "durability": 84
+      },
+      "trackSkills": {},
+      "template": 95,
+      "poid": 115,
+      "portrait": true,
+      "car": {
+        "crid": 95,
+        "number": 55,
+        "make": 1,
+        "class": 0
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 55,
+        "cnid": 76,
+        "nsid": 55,
+        "ssid": 999,
+        "poid": 0,
+        "pbnr": 39,
+        "ptex": 0,
+        "rows": {
+          "203": [
+            39,
+            0,
+            76
+          ]
+        }
+      }
+    },
+    {
+      "crid": 169,
+      "drid": 123,
+      "id": 123,
+      "first": "Dale",
+      "last": "Earnhardt Jr.",
+      "city": "Mooresville",
+      "state": "NC",
+      "born": {
+        "year": 1974,
+        "month": 10,
+        "day": 10
+      },
+      "rookieYear": 2000,
+      "ratings": {
+        "speed": 90,
+        "control": 75,
+        "defense": 75,
+        "aggression": 80,
+        "durability": 70
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 169,
+      "poid": 116,
+      "portrait": true,
+      "car": {
+        "crid": 169,
+        "number": 8,
+        "make": 0,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 8,
+        "cnid": 96,
+        "nsid": 8,
+        "ssid": 232,
+        "poid": 0,
+        "pbnr": 93,
+        "ptex": 0,
+        "rows": {
+          "213": [
+            93,
+            0,
+            96
+          ]
+        }
+      }
+    },
+    {
+      "crid": 96,
+      "drid": 102,
+      "id": 102,
+      "first": "Alan",
+      "last": "Kulwicki",
+      "city": "Greenfield",
+      "state": "WI",
+      "born": {
+        "year": 1954,
+        "month": 12,
+        "day": 14
+      },
+      "rookieYear": 1986,
+      "ratings": {
+        "speed": 91,
+        "control": 91,
+        "defense": 89,
+        "aggression": 83,
+        "durability": 88
+      },
+      "trackSkills": {},
+      "template": 96,
+      "poid": 117,
+      "portrait": true,
+      "car": {
+        "crid": 96,
+        "number": 7,
+        "make": 2,
+        "class": 0
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 7,
+        "cnid": 77,
+        "nsid": 7,
+        "ssid": 999,
+        "poid": 0,
+        "pbnr": 37,
+        "ptex": 0,
+        "rows": {
+          "204": [
+            37,
+            0,
+            77
+          ]
+        }
+      }
+    },
+    {
+      "crid": 174,
+      "drid": 128,
+      "id": 128,
+      "first": "Ashton",
+      "last": "Lewis",
+      "city": "Chesapeake",
+      "state": "VA",
+      "born": {
+        "year": 1972,
+        "month": 1,
+        "day": 22
+      },
+      "rookieYear": 2003,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 60,
+        "aggression": 60,
+        "durability": 60
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 174,
+      "poid": 118,
+      "portrait": true,
+      "car": {
+        "crid": 174,
+        "number": 46,
+        "make": 0,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 46,
+        "cnid": 101,
+        "nsid": 46,
+        "ssid": 228,
+        "poid": 0,
+        "pbnr": 98,
+        "ptex": 0,
+        "rows": {
+          "218": [
+            98,
+            0,
+            101
+          ]
+        }
+      }
+    },
+    {
+      "crid": 55,
+      "drid": 77,
+      "id": 77,
+      "first": "Benny",
+      "last": "Parsons",
+      "city": "Ellerbe",
+      "state": "NC",
+      "born": {
+        "year": 1941,
+        "month": 7,
+        "day": 12
+      },
+      "rookieYear": 1970,
+      "ratings": {
+        "speed": 85,
+        "control": 89,
+        "defense": 91,
+        "aggression": 89,
+        "durability": 93
+      },
+      "trackSkills": {
+        "0": 60,
+        "1": 60,
+        "2": 60,
+        "3": 60
+      },
+      "template": 55,
+      "poid": 119,
+      "portrait": true,
+      "car": {
+        "crid": 55,
+        "number": 50,
+        "make": 3,
+        "class": 0
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 50,
+        "cnid": 82,
+        "nsid": 50,
+        "ssid": 113,
+        "poid": 0,
+        "pbnr": 41,
+        "ptex": 0,
+        "rows": {
+          "207": [
+            41,
+            0,
+            82
+          ],
+          "208": [
+            42,
+            0,
+            83
+          ]
+        }
+      }
+    },
+    {
+      "crid": 94,
+      "drid": 100,
+      "id": 100,
+      "first": "Bobby",
+      "last": "Allison",
+      "city": "Hueytown",
+      "state": "AL",
+      "born": {
+        "year": 1937,
+        "month": 12,
+        "day": 3
+      },
+      "rookieYear": 1959,
+      "ratings": {
+        "speed": 94,
+        "control": 93,
+        "defense": 92,
+        "aggression": 94,
+        "durability": 88
+      },
+      "trackSkills": {},
+      "template": 94,
+      "poid": 120,
+      "portrait": true,
+      "car": {
+        "crid": 94,
+        "number": 12,
+        "make": 1,
+        "class": 0
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 12,
+        "cnid": 78,
+        "nsid": 12,
+        "ssid": 999,
+        "poid": 0,
+        "pbnr": 38,
+        "ptex": 0,
+        "rows": {
+          "202": [
+            38,
+            0,
+            78
+          ]
+        }
+      }
+    },
+    {
+      "crid": 168,
+      "drid": 122,
+      "id": 122,
+      "first": "Brian",
+      "last": "Vickers",
+      "city": "Thomasville",
+      "state": "NC",
+      "born": {
+        "year": 1983,
+        "month": 10,
+        "day": 24
+      },
+      "rookieYear": 2003,
+      "ratings": {
+        "speed": 60,
+        "control": 60,
+        "defense": 65,
+        "aggression": 70,
+        "durability": 60
+      },
+      "trackSkills": {
+        "0": 55,
+        "1": 55,
+        "2": 55,
+        "3": 55
+      },
+      "template": 168,
+      "poid": 121,
+      "portrait": true,
+      "car": {
+        "crid": 168,
+        "number": 5,
+        "make": 0,
+        "class": 3
+      },
+      "paint": "copy",
+      "numberPic": "auto",
+      "numberArt": null,
+      "numberStyle": {
+        "font": "sans",
+        "fill": "#ffffff",
+        "outline": "#c00000",
+        "italic": true
+      },
+      "pitSign": "copy",
+      "pitText": "",
+      "crew": "copy",
+      "pitBox": "colors",
+      "colors": {
+        "primary": null,
+        "secondary": null
+      },
+      "orig": {
+        "number": 5,
+        "cnid": 95,
+        "nsid": 5,
+        "ssid": 280,
+        "poid": 0,
+        "pbnr": 92,
+        "ptex": 0,
+        "rows": {
+          "210": [
+            92,
+            0,
+            95
+          ]
+        }
+      }
+    }
+  ],
+  "carSchemes": {
+    "14": [
+      {
+        "name": "Unused Paint Scheme",
+        "layout": "game"
+      }
+    ]
+  }
+}
