@@ -1,6 +1,15 @@
 {
   "version": 1,
-  "drivers": [],
+  "drivers": [
+    { "id": 250, "first": "George", "last": "Dennis", "silentName": true, "template": 62, "poid": 0, "car": { "crid": 250, "number": 112, "make": 0, "class": 4 }, "paint": "custom", "schemeName": "Outback Chevrolet", "paintLayout": "game", "schemes": [{ "name": "Outback Chevrolet - Rookie", "layout": "game" }], "numberArt": 300, "numberPic": "auto" },
+    { "id": 251, "first": "Troi", "last": "Hayes", "silentName": true, "template": 62, "poid": 0, "car": { "crid": 251, "number": 125, "make": 0, "class": 4 }, "paint": "custom", "schemeName": "Advance Auto Parts Chevrolet", "paintLayout": "game", "schemes": [{ "name": "Advance Auto Parts - Rookie", "layout": "game" }], "numberArt": 301, "numberPic": "auto" },
+    { "id": 252, "first": "Jim", "last": "Hannigan", "silentName": true, "template": 61, "poid": 0, "car": { "crid": 252, "number": 129, "make": 1, "class": 4 }, "paint": "custom", "schemeName": "Advance Auto Parts Dodge", "paintLayout": "game", "schemes": [{ "name": "Advance Auto Parts - Rookie", "layout": "game" }], "numberArt": 302, "numberPic": "auto" },
+    { "id": 253, "first": "Crissy", "last": "Hillsworth", "silentName": true, "template": 56, "poid": 0, "car": { "crid": 253, "number": 113, "make": 2, "class": 4 }, "paint": "custom", "schemeName": "EasyCare Ford", "paintLayout": "game", "schemes": [{ "name": "EasyCare Ford - Rookie", "layout": "game" }], "numberArt": 303, "numberPic": "auto" },
+    { "id": 254, "first": "Kasey", "last": "Kahne", "silentName": true, "template": 179, "poid": 0, "car": { "crid": 254, "number": 38, "make": 2, "class": 3 }, "paint": "custom", "schemeName": "Great Clips Ford", "paintLayout": "game", "schemes": [{ "name": "Great Clips Ford - Rookie", "layout": "game" }], "numberArt": 304, "numberPic": "auto" },
+    { "id": 255, "first": "Tony", "last": "Raines", "silentName": true, "template": 14, "poid": 0, "car": { "crid": 255, "number": 74, "make": 0, "class": 2 }, "paint": "custom", "schemeName": "BACE Motorsports Chevrolet", "paintLayout": "game", "schemes": [{ "name": "BACE Motorsports - Rookie", "layout": "game" }], "numberArt": 305, "numberPic": "auto" },
+    { "id": 256, "first": "Paul", "last": "Menard", "silentName": true, "template": 171, "poid": 0, "car": { "crid": 256, "number": 33, "make": 0, "class": 2 }, "paint": "custom", "schemeName": "Menards Chevrolet - Rookie", "paintLayout": "game", "schemes": [], "numberArt": 306, "numberPic": "auto" },
+    { "id": 257, "first": "Hideo", "last": "Fukuyama", "silentName": true, "template": 28, "poid": 0, "car": { "crid": 257, "number": 66, "make": 2, "class": 2 }, "paint": "custom", "schemeName": "Kikkoman Ford - Rookie", "paintLayout": "game", "schemes": [], "numberArt": 307, "numberPic": "auto" }
+  ],
   "removed": [],
   "gameDrivers": [
     {
@@ -1636,10 +1645,10 @@
   ],
   "carSchemes": {
     "14": [
-      {
-        "name": "Unused Paint Scheme",
-        "layout": "game"
-      }
+      { "name": "Unused Paint Scheme", "layout": "game" }
+    ],
+    "28": [
+      { "name": "2003 Motorcraft Ford - Rookie", "layout": "game" }
     ]
   }
 }

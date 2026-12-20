@@ -153,7 +153,7 @@ export function applyConfig(db, cfg) {
 
 // ---------------------------------------------------------------- roster (launcher: Roster tab, roster/roster.json)
 // Each added driver is a copy of an existing car and its driver ("template": the car's CRID), with the user's changes:
-//   { id (DRID), first, last, city, state, born: { year, month, day }, rookieYear,
+//   { id (DRID), first, last, silentName (no copied announcer name), city, state, born: { year, month, day }, rookieYear,
 //     ratings: { speed, control, defense, aggression, durability },        // DRVR DSPD DCTL DDEF DAGR DDUR
 //     trackSkills: { "0": short, "1": speedway, "2": superspeedway, "3": road },   // DSKL per track type (ETRT)
 //     template: CRID, poid (portrait entry, roster/textures/uis_drpo|uis_drps/<poid>.png) or 0,
@@ -278,7 +278,7 @@ export function applyRoster(db, roster, { fresh = true } = {}) {
       // (car class 4: the rookie pool — a fill-in driver (DSTT -1) in a pool car (CTYP 4, CCRC 1), as the game's own
       // fantasy drivers; the career silly season (0xB0260 / silly-season.mjs) picks its new drivers from them)
       const pool = +car.class === 4;
-      const r = { ...sdrv, DRID: d.id, POID: clip(n(d.poid), 0, 255) ?? 0, DSTT: pool ? -1 : 0, RETY: 0 };
+      const r = { ...sdrv, DRID: d.id, POID: clip(n(d.poid), 0, 255) ?? 0, DSID: d.silentName ? 999 : sdrv.DSID, DSTT: pool ? -1 : 0, RETY: 0 };
       def(r, "FNAM", d.first?.slice(0, 13)); def(r, "LNAM", d.last?.slice(0, 13)); def(r, "CITY", d.city?.slice(0, 18)); def(r, "STAT", d.state?.slice(0, 2));
       def(r, "BYER", clip(n(d.born?.year), 1900, 2100)); def(r, "BMON", clip(n(d.born?.month), 1, 12)); def(r, "BDAT", clip(n(d.born?.day), 1, 31));
       def(r, "RKYR", clip(n(d.rookieYear), 1900, 2100));
@@ -331,7 +331,28 @@ export function applyRoster(db, roster, { fresh = true } = {}) {
   try { removeSchemes(db, roster, { fresh }); } catch (e) { problems.push(`paint schemes taken out: ${e.message}`); }
   problems.push(...applyGameDrivers(db, roster, { fresh }));
   problems.push(...applyRookies(db, roster));
+  unlockRosterCars(db, roster);
   return problems;
+}
+
+// Existing profile saves have their own unlocked-car list, which predates newly added roster cars.
+export function unlockRosterCars(db, roster) {
+  const uldr = db.tables.get("ULDR"), cars = db.tables.get("CARS");
+  if (!uldr || !cars || !roster?.drivers?.length) return;
+  const normalCars = cars.rows.filter(c => ![6, 8, 9, -1].includes(c.CTYP)).length;
+  uldr.capacity = Math.max(uldr.capacity, Math.min(0xffff, normalCars * 4));
+  if (!uldr.rows.length) return;
+  const ids = new Set((roster?.drivers ?? []).map(d => d.car?.crid));
+  const unlocked = new Set(uldr.rows.map(r => `${r.PRID}:${r.CRID}`));
+  for (const car of cars.rows) {
+    if (!ids.has(car.CRID) || ![1, 2, 3, 4].includes(car.CTYP)) continue;
+    for (let prid = 0; prid < 4; prid++) {
+      if (unlocked.has(`${prid}:${car.CRID}`)) continue;
+      if (uldr.rows.length >= uldr.capacity) uldr.capacity = Math.min(0xffff, uldr.rows.length + 1);
+      uldr.rows.push({ PRID: prid, CRID: car.CRID });
+    }
+  }
+  db.invalidate?.();
 }
 // The game's own drivers edited (the Roster tab's "The game's drivers" -> Edit): roster.gameDrivers [{ crid, drid,
 // first, last, city, state, born, rookieYear, ratings, trackSkills, car: { number, class }, numberPic, numberArt,

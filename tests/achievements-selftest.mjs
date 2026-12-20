@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { achievementList, createAchievements, observeAchievements } from "../src/game/achievements.mjs";
+import { achievementList, createAchievements, observeAchievements, resetAchievements } from "../src/game/achievements.mjs";
 import { createRaceHud } from "../src/game/race-hud.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "nt04-achievements-"));
@@ -21,6 +21,13 @@ try {
   assert.deepEqual(observeAchievements(createAchievements(save), { screens: [{ group: 9, screen: 0 }], race: race("Qualifying", true, 2, 29) }), []);
   assert.equal(readFileSync(join(save, "achievements.json"), "utf8"), saved);
   assert.equal(achievementList(save).filter(x => x.unlockedAt).length, 2);
+  assert.equal(resetAchievements(save), true);
+  assert.equal(achievementList(save).filter(x => x.unlockedAt).length, 0);
+  assert.equal(resetAchievements(save), false);
+  assert.equal(observeAchievements(createAchievements(save), { screens: [{ group: 9, screen: 0 }] })[0].id, "career");
+  assert.equal(achievementList(save).filter(x => x.unlockedAt).length, 1);
+  const updated = createAchievements(save);
+  assert.deepEqual(observeAchievements(updated, { screens: [{ group: 9, screen: 0 }] }), []);
   assert.equal(achievementList(other).filter(x => x.unlockedAt).length, 0);
   const words = new Map([[0x2f32d8, 0x1000], [0x1000, 3], [0x2bb110, 1], [0x2dd200, 1], [0x2dd210, 0xffffffff]]);
   const bits = n => new Uint32Array(new Float32Array([n]).buffer)[0];
@@ -44,6 +51,7 @@ try {
   qualifyingWords.set(0x2bb110, 1);
   qualifyingWords.set(0x1054, bits(9999)); qualifyingHud.sample(100);
   qualifyingWords.set(0x105c, 1); qualifyingWords.set(0x1054, bits(0)); qualifyingHud.sample(200);
+  qualifyingWords.set(0x1000, 3);
   for (let ms = 300; ms <= 30100; ms += 100) {
     qualifyingWords.set(0x1054, bits((ms - 200) / 1000));
     const sample = qualifyingHud.sample(ms);
@@ -64,6 +72,19 @@ try {
   const topFive = createAchievements(join(root, "top-five"));
   assert.deepEqual(observeAchievements(topFive, { race: { active: true, over: true, board: [{ player: true, pos: 5 }] } }).map(a => a.id),
     ["top5"]);
+  const lapLeader = createAchievements(join(root, "lap-leader"));
+  assert.deepEqual(observeAchievements(lapLeader, { race: { active: true, over: false, board: [{ player: true, pos: 8, led: 1 }] } }).map(a => a.id),
+    ["lap_leader"]);
+  const fiveLapsLed = createAchievements(join(root, "five-laps-led"));
+  assert.deepEqual(observeAchievements(fiveLapsLed, { race: { active: true, over: false, board: [{ player: true, pos: 2, led: 5 }] } }).map(a => a.id),
+    ["lap_leader", "five_laps_led"]);
+  const raceFinish = createAchievements(join(root, "race-finish"));
+  assert.deepEqual(observeAchievements(raceFinish, { race: { active: true, over: true, scoring: true, board: [{ player: true, pos: 8, fin: false }] } }), []);
+  assert.deepEqual(observeAchievements(raceFinish, { race: { active: true, over: true, scoring: true, board: [{ player: true, pos: 8, fin: true }] } }).map(a => a.id),
+    ["race_finish", "top_ten"]);
+  const nonPointsFinish = createAchievements(join(root, "non-points-finish"));
+  assert.deepEqual(observeAchievements(nonPointsFinish, { race: { active: true, over: true, scoring: false, board: [{ player: true, pos: 8, fin: true }] } }).map(a => a.id),
+    ["race_finish"]);
   const careerAwards = createAchievements(join(root, "career-awards"));
   const careerDb = n => ({ tables: new Map([
     ["GINF", { rows: [{ GMOD: 2 }] }],

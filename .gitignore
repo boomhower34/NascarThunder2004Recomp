@@ -56,5 +56,27 @@ nr2003tracks/
 _profiles_from_the_bug/
 github-repo/
 
+# Supplied unused-driver paints and number pictures (other roster data remains local).
+!roster/
+roster/*
+!roster/paint/
+roster/paint/*
+!roster/paint/25[0-7].png
+!roster/paint/25[0-7].src.png
+!roster/paint/25[0-7]_1.png
+!roster/paint/25[0-7]_1.src.png
+!roster/paint/carx_28_1.png
+!roster/paint/carx_28_1.src.png
+!roster/textures/
+roster/textures/*
+!roster/textures/uis_drnm/
+roster/textures/uis_drnm/*
+!roster/textures/uis_drnm/30[0-3].png
+!roster/textures/uis_drnm/30[5-7].png
+!roster/textures/uis_smnm/
+roster/textures/uis_smnm/*
+!roster/textures/uis_smnm/30[0-3].png
+!roster/textures/uis_smnm/30[5-7].png
+
 # diagnostics written by the game server
 logs/

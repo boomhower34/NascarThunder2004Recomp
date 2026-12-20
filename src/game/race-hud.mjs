@@ -83,7 +83,7 @@ export function createRaceHud(g) {
     // only while the race process runs (game process 1 in state 10): the race table stays in memory afterwards, with
     // its cars in state 7, and kept the last race's board up over the menus
     let inRace = true; try { if (g.processState) inRace = g.processState(1) === 10; } catch { inRace = true; }
-    const qualifying = sess === 1 && (states[0] === 15 || (states[0] === 7 && race?.rt === rt && race?.sess === 1));
+    const qualifying = sess === 1 && (states[0] === 15 || (states[0] >= 1 && states[0] <= 11));
     const active = inRace && rt && (qualifying || states.filter(s => s >= 1 && s <= 11).length >= Math.max(1, N - 2));   // (11: the caution's cool-down / wreck replay)
     // Not racing: the board goes away, but what it has gathered (laps led, pit stops, lap times) is kept for the same
     // race coming back, as from the pause menu (the race process leaves state 10 while paused). It used to start over:

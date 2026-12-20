@@ -1561,11 +1561,29 @@ function audioStart() {                                                 // brows
       }).catch(err => console.warn("audio worklet unavailable, using queued buffers", err));
     }
   }
-  if (actx.state === "suspended") actx.resume();
+  if (actx.state === "suspended") actx.resume().then(playPendingAchievementSounds);
 }
 addEventListener("keydown", audioStart); addEventListener("pointerdown", audioStart);
 if (volEl) volEl.oninput = () => { volume = volEl.value / 100; muted = false; applyVolume(); };
 addEventListener("keydown", e => { if (e.code === "KeyM" && e.target.tagName !== "TEXTAREA" && !keyMap?.KeyM) { muted = !muted; applyVolume(); } });
+let pendingAchievementSounds = 0;
+function playAchievementSound() {
+  if (!actx || actx.state !== "running") { pendingAchievementSounds++; return; }
+  const now = actx.currentTime;
+  for (const [frequency, offset] of [[660, 0], [880, 0.11], [1100, 0.22]]) {
+    const oscillator = actx.createOscillator(), envelope = actx.createGain(), start = now + offset, end = start + 0.19;
+    oscillator.type = "sine"; oscillator.frequency.value = frequency;
+    envelope.gain.setValueAtTime(0.0001, start);
+    envelope.gain.exponentialRampToValueAtTime(0.16, start + 0.015);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, end);
+    oscillator.connect(envelope); envelope.connect(again);
+    oscillator.start(start); oscillator.stop(end + 0.01);
+  }
+}
+function playPendingAchievementSounds() {
+  const count = pendingAchievementSounds; pendingAchievementSounds = 0;
+  for (let i = 0; i < count; i++) setTimeout(playAchievementSound, i * 350);
+}
 function audioMessage(buf) {
   stats.bytes += buf.byteLength;
   if (!actx || actx.state !== "running") return;
@@ -2052,6 +2070,7 @@ const achievementToast = (() => {
        borderRadius: "8px", font: "bold 16px system-ui,sans-serif", pointerEvents: "none" });
      document.body.appendChild(el);
    }
+   playAchievementSound();
    el.textContent = `Achievement unlocked: ${queue.shift()}`;
    el.style.display = "block";
    setTimeout(() => { el.style.display = "none"; el.textContent = ""; next(); }, 5000);
