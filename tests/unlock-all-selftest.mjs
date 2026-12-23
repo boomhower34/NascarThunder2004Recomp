@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { GameCode } from "../src/game/gamecode.mjs";
+import { createTrackSelect } from "../src/game/uis-natives-tracksel.mjs";
 
 const cards = { rows: [
   { CRDN: 5, CLVL: 0 },
@@ -30,4 +31,18 @@ assert.match(logs[0], /7 Thunder Plate rows added, 1 race unlocked/);
 
 assert.equal(game.unlockFill(), 0);
 assert.equal(invalidations, 1);
+
+let trackListUnlocked = false;
+const trackSelect = createTrackSelect({
+  state: { profile: 0 },
+  setStr() {},
+  unlockAll() { trackListUnlocked = true; },
+  sql(query) {
+    if (query.includes("'DHPT'") && query.startsWith("declare")) assert.equal(trackListUnlocked, true);
+    return query.includes("'DHPT'") && query.startsWith("declare") ? { cursor: { ctxs: [] } } : null;
+  },
+});
+trackSelect[0x80000006]({ args: [0, 0, 0], vm: { mem: { w32() {} } } });
+assert.equal(trackListUnlocked, true);
+
 console.log("unlock-all checks passed");

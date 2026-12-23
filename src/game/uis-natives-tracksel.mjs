@@ -43,7 +43,7 @@ export function lapsFor(laps, pct, style) {
   return Math.trunc(laps * pct / 100);
 }
 
-export function createTrackSelect({ sql, state, setStr }) {
+export function createTrackSelect({ sql, state, setStr, unlockAll = () => {} }) {
   let tracks = { cursor: null, count: 0, table: [] };
   const one = (key, params, i = 0) => sql(SQL[key], params)?.outputs?.[i];
   const at = (cur, row, key, n) => { if (!cur) return []; cur.pos = row; return sql(SQL[key], [cur, ...new Array(n).fill(null)])?.outputs.slice(1) ?? []; };
@@ -90,6 +90,7 @@ export function createTrackSelect({ sql, state, setStr }) {
     },
     // 6: open the track list -> count a0, start row a1 (the profile's race's track), its race row a2 (0x8EBE0)
     0x80000006: ({ args, vm }) => {
+      unlockAll();
       tracks.cursor = sql(SQL.trackCursor, [null])?.cursor ?? null; tracks.count = tracks.cursor?.ctxs.length ?? 0;
       w32(vm, args[0], tracks.count);
       const raid = one("prefRace", [null, state.profile]), tphd = raid === undefined ? undefined : one("raceTphd", [null, raid]);
