@@ -34,11 +34,16 @@ test("launcher starts and serves separate Music and Cheat tabs", { timeout: 9000
   const nav = page.match(/<nav>[\s\S]*?<\/nav>/g);
   assert.equal(nav?.length, 1);
   assert.match(nav[0], /data-tab="music"/);
-  assert.match(nav[0], /data-tab="cheat"/);
+  assert.match(nav[0], /data-tab="cheat">Cheats/);
   assert.match(nav[0], /data-tab="achievements"/);
   assert.match(page, /<section id="achievements">/);
   assert.match(page, /id="achReset"/);
   assert.match(page, /\/api\/achievements\/reset/);
+  const playTab = page.match(/<section id="play"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? "";
+  const cheatsTab = page.match(/<section id="cheat">([\s\S]*?)<\/section>/)?.[1] ?? "";
+  assert.match(playTab, /id="gboot"/);
+  assert.doesNotMatch(playTab, /id="gunlock"/);
+  assert.match(cheatsTab, /id="gunlock"/);
   assert.match(page, /<section id="music">[\s\S]*?<ul id="musicList"><\/ul>\s*<\/div>\s*<\/section>\s*<section id="cheat">/);
   assert.match(page, /id="cmoneyAdd"/);
   assert.match(page, /id="cmoneyRemove"/);

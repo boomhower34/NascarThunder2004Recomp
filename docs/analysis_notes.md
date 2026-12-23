@@ -4368,9 +4368,10 @@ Blender; a pack is then made from them (or from anyone's own glTF files with the
   award a list of cards) and 0xFF (0x16100).
 - CARD: 225 rows, CRDN -8..-1 placeholders (CLVL -1), sponsors (type 0) 23 cards x levels 0..2, the rest level 0:
   171 cards; ULCD capacity 868 (= 217 x 4).
-- gamecode unlockAllHook (NT04_UNLOCK_ALL=1 from the launcher's Game card "Unlock everything", or config.unlockAll):
-  before 0x16840 runs, ULCD gets every card at its top level for PRID 0..3 (684 rows); after a profile save brings
-  its own ULCD / ULDR the same again and 0x16840 is run (nested). No notices.
+- gamecode unlockAllHook (NT04_UNLOCK_ALL=1 from the launcher's Cheats tab "Unlock everything", or config.unlockAll):
+  ULCD gets every card at its top level for PRID 0..3 (684 rows) before 0x16840 runs; RACE.RSEL is forced unlocked
+  after that native pass and again before native race-list queries, which can otherwise leave race rows locked despite
+  having all Thunder Plates. Profile saves are reapplied as they load. No notices.
 - Checked on the user's machine (uis-run to the main menu): ULDR 168 -> 452 rows (all cars but the 4 Create-A-Car
   slots, CTYP 6), RACE.RSEL 0 -> 1 on the 24 locked races (Dover 400 ... The All-Star, The Shootout, Lumberjack 325,
   Tiburon 500, 2002 Ford 400).

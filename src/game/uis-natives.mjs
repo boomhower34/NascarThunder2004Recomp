@@ -187,7 +187,7 @@ export function createNatives({ db = null, assets = null, log = () => {}, game =
   const carSelect = createCarSelect({ sql, state, setStr: (c, rec, v) => setStr(c, rec, v), numPlayers: () => out(q("numPlayers", [null]), 0, 1) });
   const PerScreen = {
     "0/8": carSelect, "0/9": carSelect, "0/10": carSelect,                          // car / driver select (0x8DFE0)
-    "0/3": createTrackSelect({ sql, state, setStr }),                                // track / race select (0x8F4E0)
+    "0/3": createTrackSelect({ sql, state, setStr, unlockAll: () => game?.unlockFill?.(true) }), // track / race select (0x8F4E0)
     // Race Now settings (0x8C580). Profile slot = 0x21DB74 (helper 0x146F0).
     "0/13": {
       0x80000002: () => { state.x14920 = 0; return 0; },                              // 0x14920(0)
