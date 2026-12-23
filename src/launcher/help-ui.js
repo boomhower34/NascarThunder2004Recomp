@@ -2,7 +2,7 @@
 // content (no server routes); a topic list on the left, a search box that filters the topics.
 (() => {
   const root = document.getElementById("help"); if (!root) return;
-  const NAMES = { sched: "Schedules", tex: "Textures", ovr: "Overrides", cstats: "Career stats" };
+  const NAMES = { cheat: "Cheats", sched: "Schedules", tex: "Textures", ovr: "Overrides", cstats: "Career stats" };
   const go = tab => `<a href="#" data-go="${tab}">${NAMES[tab] ?? tab[0].toUpperCase() + tab.slice(1)} tab</a>`;
   const k = s => `<kbd>${s}</kbd>`;
   const T0 = [
@@ -23,10 +23,11 @@
         <li><b>Port</b>: the local web port of the game's tool pages (controls, drivers, season history). Change it only if another program already uses it.</li>
         <li><b>Controls &amp; graphics</b> (beside the game's status while it runs): wheel and pedals, keyboard keys, graphics and volume, in a window of its own. The same settings are in the game window itself: ${k("F10")}.</li>
         <li><b>Start at</b>: Intro (normal), Title screen (skips the intro movies) or Main menu (skips the intro and title).</li>
-        <li><b>Unlock everything</b>: see <a href="#" data-topic="unlock">Unlock everything</a>.</li>
         <li><b>Online</b>: see <a href="#" data-topic="online">Online races</a>.</li>
         <li>The log box under the buttons shows what the game is doing. It's useful if something goes wrong.</li>
-      </ul>` },
+      </ul>
+      <h4>Cheats tab options</h4>
+      <ul><li><b>Unlock everything</b>: see <a href="#" data-topic="unlock">Unlock everything</a>.</li></ul>` },
     { id: "career-money", title: "Career money", tags: "cheat money career cash bank add remove", body: `
       <p>Start the game and open the career's main menu. On the ${go("cheat")}, enter an amount and choose Add money or Remove money. The change applies to the loaded career; save it in the game to keep it. Leave and return to the career menu to refresh the bank display.</p>` },
     { id: "music", title: "Custom music", tags: "music mp3 soundtrack playlist songs audio", body: `
@@ -81,7 +82,7 @@
       </ul>
       <p><b>Volume</b> is on the same page; ${k("M")} mutes. ${window.NT04_UPSCALING ? 'For sharper menus, portraits and fonts, see <a href="#" data-topic="textures">Upscaled pictures</a>.' : ""}</p>` },
     { id: "unlock", title: "Unlock everything", tags: "unlock thunder plates cheat all cars tracks", body: `
-      <p>Tick <b>Unlock everything</b> on the ${go("play")} and every Thunder Plate goes to all four profiles when the game starts. That covers every car and driver; the locked races and tracks (night, infield, fantasy, All-Star, Shootout); Create-A-Car templates and paints; every sponsor level; and the extras.</p>
+      <p>Tick <b>Unlock everything</b> on the ${go("cheat")} and every Thunder Plate goes to all four profiles when the game starts. That covers every car and driver; the locked races and tracks (night, infield, fantasy, All-Star, Shootout); Create-A-Car templates and paints; every sponsor level; and the extras.</p>
       <p>This is set per preset. A profile saved while it's on keeps the unlocks after you turn it off, so make a separate preset if you want to keep a profile that earns them the normal way.</p>` },
     { id: "presets", title: "Presets", tags: "preset copy container separate saves switch", body: `
       <p>A preset is a separate copy of your game set-up. Each preset has its own:</p>

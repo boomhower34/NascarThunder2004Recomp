@@ -184,7 +184,13 @@ export class GameCode {
     hooks.set(0x10d809, c => { const p = c.arg(2), n = c.arg(3), a = this.alloc(n), old = sizes.get(p) ?? 0;
       if (p && old) mem.writeBytes(a, mem.readBytes(p, Math.min(old, n))); sizes.delete(p); if (p) this.free(p); sizes.set(a, n); pop(c, 16); return a; });
     hooks.set(0x110660, c => { this.free(c.arg(0)); return 0; });
-    hooks.set(0x1471d0, (c, ret) => { const r = this.query(c); if ((ret >>> 0) === 0x132b9) this.cnstRaceId(); return r; });
+    hooks.set(0x1471d0, (c, ret) => {
+      if (this.unlockRaces) {
+        const text = mem.cstr(c.arg(1));
+        if (/select\b/i.test(text) && /'LESR'/i.test(text) && /'ECAR'/i.test(text)) this.unlockRaces(true);
+      }
+      const r = this.query(c); if ((ret >>> 0) === 0x132b9) this.cnstRaceId(); return r;
+    });
     this.cnstIdHooks(); this.wallIdHooks(); this.collisionSetupHooks(); this.curveNearestHook(); this.textureGuardHook();
     // Nearest palette colour 0x777A0(ecx = colour (4 bytes), palette*, count): the entry with the smallest sum of
     // squared byte differences (first one wins), remembered in [0x2B8558] (reused while [0x2B855C] is 0 and the colour
@@ -1251,12 +1257,23 @@ export class GameCode {
   // "Unlock everything" (launcher setting -> NT04_UNLOCK_ALL=1, or config.unlockAll): every Thunder Plate (table CARD,
   // CRDN >= 0, at its highest level: sponsors have 3) in ULCD for the four profiles (PRID 0..3; ULCD's 868 rows = 217
   // cards x 4), then the game's own unlock pass 0x16840 (ULDR reset to every normal car, then 0x15DD0 per card type
-  // through the handler table 0x21DC14). Race locks are also cleared directly in RACE.RSEL so they don't depend on a
-  // corresponding card handler. The same again after a profile save is loaded (it brings its own ULCD / ULDR). No
-  // notices are queued (the award path 0x16B10 -> 0x158D0 is not used). Profiles saved meanwhile keep the plates.
+  // through the handler table 0x21DC14). Race locks are cleared directly in RACE.RSEL after that pass, since the game
+  // can leave some locked even when their plates are present. The same again after a profile save is loaded (it brings
+  // its own ULCD / ULDR). No notices are queued (the award path 0x16B10 -> 0x158D0 is not used). Profiles saved
+  // meanwhile keep the plates.
   unlockAllHook() {
     if (!(process.env.NT04_UNLOCK_ALL === "1" || this.config?.unlockAll)) return;
-    const fill = this.unlockFill = () => {
+    const setRaceLocks = () => {
+      let n = 0;
+      for (const r of this.db?.tables.get("RACE")?.rows ?? []) if (r.RSEL !== 1) { r.RSEL = 1; n++; }
+      return n;
+    };
+    this.unlockRaces = (quiet = false) => {
+      const n = setRaceLocks();
+      if (n) { this.db.invalidate?.(); if (!quiet) this.log(`unlock everything: ${n} race${n === 1 ? "" : "s"} unlocked`); }
+      return n;
+    };
+    const fill = this.unlockFill = (quiet = false) => {
       const card = this.db?.tables.get("CARD"), ul = this.db?.tables.get("ULCD");
       let n = 0;
       if (card && ul) {
@@ -1266,13 +1283,20 @@ export class GameCode {
           if (!r) { ul.rows.push({ PRID: prid, CRDN: crdn, CLVL: lv, CRDE: 1 }); n++; } else if (r.CLVL < lv) { r.CLVL = lv; n++; }
         }
       }
-      let races = 0;
-      for (const r of this.db.tables.get("RACE")?.rows ?? []) if (r.RSEL !== 1) { r.RSEL = 1; races++; }
+      const races = setRaceLocks();
       if (ul && ul.rows.length > ul.capacity) ul.capacity = ul.rows.length;
-      if (n || races) { this.db.invalidate?.(); this.log(`unlock everything: ${n} Thunder Plate rows added, ${races} race${races === 1 ? "" : "s"} unlocked`); }
+      if (n || races) { this.db.invalidate?.(); if (!quiet) this.log(`unlock everything: ${n} Thunder Plate rows added, ${races} race${races === 1 ? "" : "s"} unlocked`); }
       return n;
     };
-    this.hooks.set(0x16840, (c, ret) => { fill(); c.push(ret); c.passThrough = 0x16840; c.hookReturn = 0x16840; return undefined; });
+    const unlockPass = () => {
+      this.hooks.delete(0x16840);
+      let result;
+      try { result = this.nested(0x16840); }
+      finally { this.hooks.set(0x16840, unlockPass); }
+      fill();
+      return result;
+    };
+    this.hooks.set(0x16840, unlockPass);
   }
   // The boot question "enable Autosave?" comes whenever there is no System Settings save, and nothing ever made one:
   // the settings save slot (record 0 of the slot table 0x21F2C8, type 0) has no device yet (+0 / +4 = -1) and, as

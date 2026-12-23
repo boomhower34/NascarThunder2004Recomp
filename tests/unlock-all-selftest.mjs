@@ -31,6 +31,26 @@ assert.match(logs[0], /7 Thunder Plate rows added, 1 race unlocked/);
 
 assert.equal(game.unlockFill(), 0);
 assert.equal(invalidations, 1);
+races.rows[0].RSEL = 0;
+const logCount = logs.length;
+assert.equal(game.unlockRaces(true), 1);
+assert.deepEqual(races.rows.map(r => r.RSEL), [1, 1]);
+assert.equal(logs.length, logCount);
+assert.equal(invalidations, 2);
+let unlockPassCalls = 0;
+game.nested = address => {
+  assert.equal(address, 0x16840);
+  assert.equal(game.hooks.has(address), false);
+  unlockPassCalls++;
+  races.rows[0].RSEL = 0;
+  return 42;
+};
+const unlockPass = game.hooks.get(0x16840);
+assert.equal(unlockPass(), 42);
+assert.equal(unlockPassCalls, 1);
+assert.equal(game.hooks.get(0x16840), unlockPass);
+assert.deepEqual(races.rows.map(r => r.RSEL), [1, 1]);
+assert.equal(invalidations, 3);
 
 let trackListUnlocked = false;
 const trackSelect = createTrackSelect({

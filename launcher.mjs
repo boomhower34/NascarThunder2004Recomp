@@ -492,7 +492,7 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
 @media (max-width:600px){header,nav,main{padding-left:16px;padding-right:16px}}
 </style></head><body>
 <header><div><h1>NASCAR <b>Thunder</b> 2004</h1><div class="sub">Launcher</div></div><div class="pbar"><label>Preset <select id="psel"></select></label><a href="#" id="pmanage">manage</a></div></header>
-<nav><button data-tab="play" class="on">Play</button><button data-tab="achievements">Achievements</button><button data-tab="music">Music</button><button data-tab="cheat">Cheat</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex" class="upscaling">Textures</button><button data-tab="ovr" class="upscaling">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
+<nav><button data-tab="play" class="on">Play</button><button data-tab="achievements">Achievements</button><button data-tab="music">Music</button><button data-tab="cheat">Cheats</button><button data-tab="roster">Roster</button><button data-tab="tracks">Tracks</button><button data-tab="sched">Schedules</button><button data-tab="career">Career</button><button data-tab="cstats">Career stats</button><button data-tab="rookies">Rookies</button><button data-tab="sponsors">Sponsors</button><button data-tab="tex" class="upscaling">Textures</button><button data-tab="ovr" class="upscaling">Overrides</button><button data-tab="presets">Presets</button><button data-tab="setup">Setup</button><button data-tab="help">Help</button></nav>
 <main>
 <section id="play" class="on">
   <div class="card"><h2>Play</h2>
@@ -505,9 +505,7 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
     <h3 class="sub">Starting the game</h3>
     <div class="opts">
       <label class="opt"><span>Start at</span><select id="gboot"><option value="flow">Intro (normal)</option><option value="title">Title screen (skips the intro movies)</option><option value="menu">Main menu (skips the intro and title)</option></select></label>
-      <label class="opt chk"><span><input type="checkbox" id="gunlock"> Unlock everything</span><small>Every Thunder Plate, for this preset's profiles.</small></label>
     </div>
-    <p class="hint" id="gunlockhint" style="display:none">Every Thunder Plate goes to all four profiles when the game starts: all cars and drivers, the locked races and tracks (night, infield, fantasy, All-Star, Shootout), Create-A-Car templates and paints, every sponsor level and the extras. A profile saved while this is on keeps them after you turn it off.</p>
     <h3 class="sub">On track</h3>
     <div class="opts">
       <label class="opt"><span>Catch fence distance</span><select id="gfade"><option value="1">1x (the game's)</option><option value="1.5">1.5x</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select><small>How far away the catch fence and other fading track details are drawn.</small></label>
@@ -552,6 +550,12 @@ a{color:var(--accent)}code{background:#0b0e13;padding:1px 5px;border-radius:4px}
   </div>
 </section>
 <section id="cheat">
+  <div class="card"><h2>Unlock everything</h2>
+    <div class="opts">
+      <label class="opt chk"><span><input type="checkbox" id="gunlock"> Unlock everything</span><small>Every Thunder Plate and race variant, for this preset's profiles.</small></label>
+    </div>
+    <p class="hint" id="gunlockhint" style="display:none">When the game starts, all four profiles get every Thunder Plate, race, car, driver, Create-A-Car template, paint scheme, sponsor level, and extra. A profile saved while this is on keeps the unlocks after you turn it off.</p>
+  </div>
   <div class="card"><h2>Career money</h2>
     <p class="hint">Start the game and open the career's main menu. Changes apply to the currently loaded career; save it in the game to keep them. Leave and return to the menu to refresh its bank display. Removing more than the balance creates debt.</p>
     <div class="row"><label>Amount ($) <input type="number" id="cmoney" min="1" max="2147483647" step="1" value="100000"></label>
