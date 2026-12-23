@@ -1250,22 +1250,26 @@ export class GameCode {
   // Call game code from inside a hook (registers and the shadow call stack are restored afterwards)
   // "Unlock everything" (launcher setting -> NT04_UNLOCK_ALL=1, or config.unlockAll): every Thunder Plate (table CARD,
   // CRDN >= 0, at its highest level: sponsors have 3) in ULCD for the four profiles (PRID 0..3; ULCD's 868 rows = 217
-  // cards x 4), before the game's own unlock pass 0x16840 runs (ULDR reset to every normal car, then 0x15DD0 per card
-  // type through the handler table 0x21DC14: locked drivers / races / Create-A-Car templates / paints / sponsor
-  // levels). The same again after a profile save is loaded (it brings its own ULCD / ULDR). No notices are queued (the
-  // award path 0x16B10 -> 0x158D0 is not used). Profiles saved meanwhile keep the plates.
+  // cards x 4), then the game's own unlock pass 0x16840 (ULDR reset to every normal car, then 0x15DD0 per card type
+  // through the handler table 0x21DC14). Race locks are also cleared directly in RACE.RSEL so they don't depend on a
+  // corresponding card handler. The same again after a profile save is loaded (it brings its own ULCD / ULDR). No
+  // notices are queued (the award path 0x16B10 -> 0x158D0 is not used). Profiles saved meanwhile keep the plates.
   unlockAllHook() {
     if (!(process.env.NT04_UNLOCK_ALL === "1" || this.config?.unlockAll)) return;
     const fill = this.unlockFill = () => {
-      const card = this.db?.tables.get("CARD"), ul = this.db?.tables.get("ULCD"); if (!card || !ul) return 0;
-      const top = new Map(); for (const r of card.rows) if (r.CRDN >= 0 && r.CLVL >= 0) top.set(r.CRDN, Math.max(top.get(r.CRDN) ?? -1, r.CLVL));
+      const card = this.db?.tables.get("CARD"), ul = this.db?.tables.get("ULCD");
       let n = 0;
-      for (let prid = 0; prid < 4; prid++) for (const [crdn, lv] of top) {
-        const r = ul.rows.find(x => x.PRID === prid && x.CRDN === crdn);
-        if (!r) { ul.rows.push({ PRID: prid, CRDN: crdn, CLVL: lv, CRDE: 1 }); n++; } else if (r.CLVL < lv) { r.CLVL = lv; n++; }
+      if (card && ul) {
+        const top = new Map(); for (const r of card.rows) if (r.CRDN >= 0 && r.CLVL >= 0) top.set(r.CRDN, Math.max(top.get(r.CRDN) ?? -1, r.CLVL));
+        for (let prid = 0; prid < 4; prid++) for (const [crdn, lv] of top) {
+          const r = ul.rows.find(x => x.PRID === prid && x.CRDN === crdn);
+          if (!r) { ul.rows.push({ PRID: prid, CRDN: crdn, CLVL: lv, CRDE: 1 }); n++; } else if (r.CLVL < lv) { r.CLVL = lv; n++; }
+        }
       }
-      if (ul.rows.length > ul.capacity) ul.capacity = ul.rows.length;
-      if (n) { this.db.invalidate?.(); this.log(`unlock everything: ${n} Thunder Plate rows added`); }
+      let races = 0;
+      for (const r of this.db.tables.get("RACE")?.rows ?? []) if (r.RSEL !== 1) { r.RSEL = 1; races++; }
+      if (ul && ul.rows.length > ul.capacity) ul.capacity = ul.rows.length;
+      if (n || races) { this.db.invalidate?.(); this.log(`unlock everything: ${n} Thunder Plate rows added, ${races} race${races === 1 ? "" : "s"} unlocked`); }
       return n;
     };
     this.hooks.set(0x16840, (c, ret) => { fill(); c.push(ret); c.passThrough = 0x16840; c.hookReturn = 0x16840; return undefined; });

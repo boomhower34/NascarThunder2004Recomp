@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { GameCode } from "../src/game/gamecode.mjs";
+
+const cards = { rows: [
+  { CRDN: 5, CLVL: 0 },
+  { CRDN: 10, CLVL: 0 },
+  { CRDN: 10, CLVL: 2 },
+  { CRDN: -1, CLVL: 4 },
+  { CRDN: 12, CLVL: -1 },
+] };
+const unlocked = { capacity: 1, rows: [{ PRID: 0, CRDN: 5, CLVL: 0, CRDE: 1 }] };
+const races = { rows: [{ RAID: 1, RSEL: 0 }, { RAID: 2, RSEL: 1 }] };
+let invalidations = 0;
+const logs = [];
+const game = Object.create(GameCode.prototype);
+game.config = { unlockAll: true };
+game.db = { tables: new Map([["CARD", cards], ["ULCD", unlocked], ["RACE", races]]), invalidate() { invalidations++; } };
+game.hooks = new Map();
+game.log = message => logs.push(message);
+
+game.unlockAllHook();
+assert.equal(game.hooks.has(0x16840), true);
+assert.equal(game.unlockFill(), 7);
+assert.equal(unlocked.rows.length, 8);
+assert.equal(unlocked.capacity, 8);
+assert.equal(unlocked.rows.find(r => r.PRID === 3 && r.CRDN === 10).CLVL, 2);
+assert.deepEqual(races.rows.map(r => r.RSEL), [1, 1]);
+assert.equal(invalidations, 1);
+assert.match(logs[0], /7 Thunder Plate rows added, 1 race unlocked/);
+
+assert.equal(game.unlockFill(), 0);
+assert.equal(invalidations, 1);
+console.log("unlock-all checks passed");
